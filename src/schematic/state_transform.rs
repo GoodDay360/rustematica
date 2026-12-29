@@ -82,7 +82,7 @@ fn map_sign_rotation(value: &str, rotation: Rotation, mirror: Mirror) -> Option<
     Some(r)
 }
 
-fn swap_left_right(value: &str) -> Option<String> {
+fn swap_all_left_right(value: &str) -> Option<String> {
     if value.contains("inner_left") {
         Some(value.replace("inner_left", "inner_right"))
     } else if value.contains("inner_right") {
@@ -91,10 +91,16 @@ fn swap_left_right(value: &str) -> Option<String> {
         Some(value.replace("outer_left", "outer_right"))
     } else if value.contains("outer_right") {
         Some(value.replace("outer_right", "outer_left"))
-    } else if value == "left" {
-        Some("right".to_string())
-    } else if value == "right" {
-        Some("left".to_string())
+    } else {
+        None
+    }
+}
+
+fn swap_outer_left_right(value: &str) -> Option<String> {
+    if value.contains("outer_left") {
+        Some(value.replace("outer_left", "outer_right"))
+    } else if value.contains("outer_right") {
+        Some(value.replace("outer_right", "outer_left"))
     } else {
         None
     }
@@ -140,12 +146,28 @@ pub fn transform_entry<'a>(
     if rotation == Rotation::R0 && mirror == Mirror::None {
         return Cow::Borrowed(entry);
     }
+    let block_id = entry.block_id.as_str();
+    // Vanilla leaves these blocks unchanged under template rotation/mirror.
+    if matches!(block_id, "minecraft:fire" | "minecraft:chorus_plant") {
+        return Cow::Borrowed(entry);
+    }
+    let original_facing = entry
+        .properties
+        .iter()
+        .find(|(k, _)| k == "facing")
+        .map(|(_, v)| v.as_str());
     let mut props = entry.properties.clone();
     for (key, value) in &mut props {
         match key.as_str() {
             "facing" => {
-                if let Some(mapped) = map_direction(value, rotation, mirror) {
-                    *value = mapped.to_string();
+                let is_anvil = matches!(
+                    block_id,
+                    "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil"
+                );
+                if !(is_anvil && mirror != Mirror::None) {
+                    if let Some(mapped) = map_direction(value, rotation, mirror) {
+                        *value = mapped.to_string();
+                    }
                 }
             }
             "axis" => {
@@ -164,17 +186,44 @@ pub fn transform_entry<'a>(
             "shape" => {
                 if let Some(mapped) = map_rail_shape(value, rotation, mirror) {
                     *value = mapped;
-                } else if is_single_mirror(mirror) {
-                    if let Some(mapped) = swap_left_right(value) {
+                } else {
+                    // Stairs shapes follow vanilla's mirror overrides: left/right
+                    // shapes swap across north/south reflection, and only outer
+                    // shapes swap across east/west reflection when facing flips.
+                    let mapped = match (mirror, original_facing) {
+                        (Mirror::Z, Some("north" | "south")) => {
+                            swap_all_left_right(value)
+                        }
+                        (Mirror::X, Some("east" | "west")) => {
+                            swap_outer_left_right(value)
+                        }
+                        _ => None,
+                    };
+                    if let Some(mapped) = mapped {
                         *value = mapped;
                     }
                 }
             }
-            "hinge" | "type" => {
+            "hinge" => {
                 if is_single_mirror(mirror) {
-                    if let Some(mapped) = swap_left_right(value) {
-                        *value = mapped;
-                    }
+                    *value = match value.as_str() {
+                        "left" => "right".to_string(),
+                        "right" => "left".to_string(),
+                        other => other.to_string(),
+                    };
+                }
+            }
+            "orientation" => {
+                if value.contains('_') {
+                    let mapped: Vec<String> = value
+                        .split('_')
+                        .map(|part| {
+                            map_direction(part, rotation, mirror)
+                                .unwrap_or(part)
+                                .to_string()
+                        })
+                        .collect();
+                    *value = mapped.join("_");
                 }
             }
             _ => {}
@@ -196,10 +245,22 @@ mod tests {
         let e = entry("minecraft:oak_stairs[facing=north,half=bottom,shape=outer_left,waterlogged=false]");
         let r90 = transform_entry(&e, Rotation::R90, Mirror::None);
         assert_eq!(r90.state_string(), "minecraft:oak_stairs[facing=east,half=bottom,shape=outer_left,waterlogged=false]");
+        let mz = transform_entry(&e, Rotation::R0, Mirror::Z);
+        assert_eq!(mz.state_string(), "minecraft:oak_stairs[facing=south,half=bottom,shape=outer_right,waterlogged=false]");
         let mx = transform_entry(&e, Rotation::R0, Mirror::X);
-        assert_eq!(mx.state_string(), "minecraft:oak_stairs[facing=north,half=bottom,shape=outer_right,waterlogged=false]");
+        assert_eq!(mx.state_string(), "minecraft:oak_stairs[facing=north,half=bottom,shape=outer_left,waterlogged=false]");
         let mxz = transform_entry(&e, Rotation::R0, Mirror::XZ);
         assert_eq!(mxz.state_string(), "minecraft:oak_stairs[facing=south,half=bottom,shape=outer_left,waterlogged=false]");
+        let east_outer = entry("minecraft:oak_stairs[facing=east,half=bottom,shape=outer_left,waterlogged=false]");
+        assert_eq!(
+            transform_entry(&east_outer, Rotation::R0, Mirror::X).state_string(),
+            "minecraft:oak_stairs[facing=west,half=bottom,shape=outer_right,waterlogged=false]"
+        );
+        let east_inner = entry("minecraft:oak_stairs[facing=east,half=bottom,shape=inner_left,waterlogged=false]");
+        assert_eq!(
+            transform_entry(&east_inner, Rotation::R0, Mirror::X).state_string(),
+            "minecraft:oak_stairs[facing=west,half=bottom,shape=inner_left,waterlogged=false]"
+        );
     }
 
     #[test]
@@ -213,6 +274,11 @@ mod tests {
         assert_eq!(
             transform_entry(&door, Rotation::R0, Mirror::Z).state_string(),
             "minecraft:oak_door[facing=east,half=lower,hinge=right,open=false,powered=false]"
+        );
+        let door_fb = entry("minecraft:oak_door[facing=east,half=lower,hinge=left,open=false,powered=false]");
+        assert_eq!(
+            transform_entry(&door_fb, Rotation::R0, Mirror::X).state_string(),
+            "minecraft:oak_door[facing=west,half=lower,hinge=right,open=false,powered=false]"
         );
         let log = entry("minecraft:oak_log[axis=x]");
         assert_eq!(transform_entry(&log, Rotation::R90, Mirror::None).state_string(), "minecraft:oak_log[axis=z]");
@@ -229,6 +295,38 @@ mod tests {
         assert_eq!(
             transform_entry(&rail, Rotation::R90, Mirror::None).state_string(),
             "minecraft:rail[shape=south_east,waterlogged=false]"
+        );
+    }
+
+    #[test]
+    fn special_cases_match_vanilla_tables() {
+        // Anvil facing does not mirror.
+        let anvil = entry("minecraft:anvil[facing=north]");
+        assert_eq!(
+            transform_entry(&anvil, Rotation::R0, Mirror::Z).state_string(),
+            "minecraft:anvil[facing=north]"
+        );
+        assert_eq!(
+            transform_entry(&anvil, Rotation::R90, Mirror::None).state_string(),
+            "minecraft:anvil[facing=east]"
+        );
+        // Chest type is not swapped by mirror.
+        let chest = entry("minecraft:chest[facing=north,type=left,waterlogged=false]");
+        assert_eq!(
+            transform_entry(&chest, Rotation::R0, Mirror::Z).state_string(),
+            "minecraft:chest[facing=south,type=left,waterlogged=false]"
+        );
+        // Crafter / jigsaw orientation turns both directions.
+        let crafter = entry("minecraft:crafter[crafting=true,orientation=down_east,triggered=false]");
+        assert_eq!(
+            transform_entry(&crafter, Rotation::R90, Mirror::None).state_string(),
+            "minecraft:crafter[crafting=true,orientation=down_south,triggered=false]"
+        );
+        // Fire and chorus plant keep their connection state.
+        let fire = entry("minecraft:fire[age=0,east=true,north=true,south=true,up=true,west=false]");
+        assert_eq!(
+            transform_entry(&fire, Rotation::R90, Mirror::None).state_string(),
+            fire.state_string()
         );
     }
 

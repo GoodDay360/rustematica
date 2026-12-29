@@ -2,6 +2,14 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.6] - 2026-12-29
+
+### Fixed
+- **Block-state rotation and mirror now match vanilla exactly**: validated every one of the game's 37,840 block states against the prepared `structure-blocks.json` rotate/mirror tables. Fixes stair shapes under mirror, chest type, door hinges, anvil facing, crafter/jigsaw orientation, fire and chorus plant identity, and related oriented blocks so mirrored or rotated placements no longer mark correctly placed blocks red as wrong state.
+
+### Tests
+- 164 unit tests passing (2 ignored); added exact-transform cases for stairs, doors, anvils, chests, crafters and fire.
+
 ## [1.4.5] - 2026-12-29
 
 ### Changed
