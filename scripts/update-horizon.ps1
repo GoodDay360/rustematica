@@ -19,7 +19,7 @@
     cargo-horizon-mod (cargo horizon-mod) on PATH.
 
 .PARAMETER Tag
-    A specific Nightly tag, for example nightly-2026-12-25-0342a42. Defaults to the
+    A specific Nightly tag, for example nightly-2026-12-28-a397cae. Defaults to the
     newest Nightly listed by the installed Horizon Launcher.
 
 .PARAMETER Bump
@@ -65,7 +65,7 @@
     .\scripts\update-horizon.ps1
 
 .EXAMPLE
-    .\scripts\update-horizon.ps1 -Tag nightly-2026-12-25-0342a42 -Bump minor
+    .\scripts\update-horizon.ps1 -Tag nightly-2026-12-28-a397cae -Bump minor
 
 .EXAMPLE
     .\scripts\update-horizon.ps1 -Force -DryRun

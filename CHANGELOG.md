@@ -2,6 +2,16 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.2] - 2026-12-29
+
+### Changed
+- **Updated for Horizon Nightly `2026-12-28-a397cae`**: pinned Horizon commit `a397caeaceaf33013856fcc42e439022effa5edb` (Minecraft Java Edition `26.4.1`, mixins `4b21053b491513f3991272cca1898e39889de06c`) and verified with **Horizon Launcher 1.0.14**. The previous Dec 25 pin is no longer downloadable.
+- The source builds unchanged against the content API `0.2` surface; manifests, documentation and release packaging now reference version `1.4.2`. Release package: `dist/rustematica-1.4.2.hmod`.
+- Tested in the game on Nightly `2026-12-28-a397cae`: mod screen, schematic capture and save, placement, ghost blocks (small model-instance path), huge placement section geometry, verification and materials.
+
+### Tests
+- 155 unit tests passing (2 ignored) against the `a397cae` SDK; native build installed and loaded by Horizon Launcher 1.0.14 on Nightly 2026-12-28 (`a397cae`).
+
 ## [1.4.1] - 2026-12-26
 
 ### Changed
