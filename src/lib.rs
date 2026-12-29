@@ -2481,6 +2481,9 @@ fn sync_section_geometry(
         sync.pending_since = None;
         return false;
     }
+    // The scene layout is about to change: cached per-section layouts must be
+    // rebuilt from the new placement/status baseline.
+    render::section_geometry::clear_layouts();
     if sync.pending_key != Some(key) {
         sync.pending_key = Some(key);
         sync.pending_since = Some(now);

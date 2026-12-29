@@ -192,6 +192,7 @@ pub fn current_scene() -> Arc<SectionScene> {
 
 pub fn publish_scene(scene: Arc<SectionScene>) {
     *scene_cell().write().unwrap_or_else(|e| e.into_inner()) = scene;
+    clear_layouts();
 }
 
 pub fn clear_scene() {
@@ -936,25 +937,145 @@ pub fn build_scene(host: &dyn ClientHost, sources: &[SceneSource<'_>]) -> Sectio
     scene
 }
 
-/// Rebuild only one world section (16x16x16 block origin) of the scene.
-/// Used when a single block changes so the changed section can show the new
-/// status without rebuilding the whole placement or remeshing the terrain.
-pub fn build_section(
-    host: &dyn ClientHost,
-    sources: &[SceneSource<'_>],
+#[derive(Clone, Copy)]
+struct LayoutSource {
+    compare_on: bool,
+    highlight_only: bool,
+    missing_style: bool,
+    wrong_style: bool,
+    show_wrong: bool,
+    opacity: u8,
+    faces: bool,
+    outline: bool,
+}
+
+struct FaceTemplate {
+    sprite: Arc<str>,
+    positions: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+    color: u32,
+    translucent: bool,
+}
+
+struct OutlineTemplate {
+    positions: [[f32; 3]; 4],
+    uvs: [[f32; 2]; 4],
+}
+
+struct LayoutCell {
+    wx: i32,
+    wy: i32,
+    wz: i32,
+    source: u16,
+    occluder: bool,
+    faces: [Vec<FaceTemplate>; 6],
+    outlines: [Vec<OutlineTemplate>; 6],
+}
+
+struct SectionLayout {
     origin: [i32; 3],
-) -> Vec<PreparedQuad> {
-    if sources.is_empty() {
+    cells: Vec<LayoutCell>,
+    /// Local block index (0..4095) to cell index + 1, 0 for empty.
+    local: Box<[u16; 4096]>,
+    sources: Vec<LayoutSource>,
+    highlight: Option<Arc<str>>,
+}
+
+static LAYOUTS: OnceLock<RwLock<HashMap<[i32; 3], Arc<SectionLayout>>>> = OnceLock::new();
+
+fn layouts_cell() -> &'static RwLock<HashMap<[i32; 3], Arc<SectionLayout>>> {
+    LAYOUTS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Drop cached per-section block layouts after a full scene rebuild or config change.
+pub fn clear_layouts() {
+    layouts_cell()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+fn pack_rgb(rgb: [u8; 3]) -> u32 {
+    0xFF00_0000u32 | (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
+}
+
+fn wrong_color_for(side: usize) -> u32 {
+    pack_rgb(shade_rgb(status_rgb_u8(CellStatus::WrongBlock), SIDE_SHADE[side]))
+}
+
+fn outline_strips(
+    corners: &[[f32; 3]; 4],
+    block_offset: [f32; 3],
+) -> Vec<OutlineTemplate> {
+    let Some(normal) = face_normal(corners) else {
+        return Vec::new();
+    };
+    let dist = |a: [f32; 3], b: [f32; 3]| {
+        let dx = a[0] - b[0];
+        let dy = a[1] - b[1];
+        let dz = a[2] - b[2];
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let len_u = dist(corners[0], corners[1]);
+    let len_v = dist(corners[0], corners[3]);
+    if len_u < 1.0e-4 || len_v < 1.0e-4 {
         return Vec::new();
     }
-    let mut scene = SectionScene::default();
+    let wu = (OUTLINE_WIDTH_BLOCKS / len_u).clamp(0.002, 0.45);
+    let wv = (OUTLINE_WIDTH_BLOCKS / len_v).clamp(0.002, 0.45);
+    let strips: [(f32, f32, f32, f32); 4] = [
+        (0.0, 0.0, 1.0, wv),
+        (0.0, 1.0 - wv, 1.0, 1.0),
+        (0.0, wv, wu, 1.0 - wv),
+        (1.0 - wu, wv, 1.0, 1.0 - wv),
+    ];
+    let mut out = Vec::with_capacity(4);
+    for (u0, v0, u1, v1) in strips {
+        let mut positions = [[0.0f32; 3]; 4];
+        let params = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)];
+        let mut valid = true;
+        for (i, (u, v)) in params.into_iter().enumerate() {
+            let p = bilinear(corners, u, v);
+            let pos = [
+                block_offset[0] + p[0] + normal[0] * OUTLINE_OFFSET,
+                block_offset[1] + p[1] + normal[1] * OUTLINE_OFFSET,
+                block_offset[2] + p[2] + normal[2] * OUTLINE_OFFSET,
+            ];
+            if pos.iter().any(|c| *c < -1.0e-4 || *c > 16.0 + 1.0e-4) {
+                valid = false;
+                break;
+            }
+            positions[i] = pos.map(|c| c.clamp(0.0, 16.0));
+        }
+        if valid {
+            out.push(OutlineTemplate {
+                positions,
+                uvs: OUTLINE_UV,
+            });
+        }
+    }
+    out
+}
+
+fn build_layout(host: &dyn ClientHost, sources: &[SceneSource<'_>], origin: [i32; 3]) -> SectionLayout {
     let highlight = cached_highlight(host);
-    let mut visuals: Vec<StateVisual> = Vec::new();
-    let mut visual_by_state: HashMap<String, usize> = HashMap::new();
-    for source in sources {
+    let layout_sources: Vec<LayoutSource> = sources
+        .iter()
+        .map(|source| LayoutSource {
+            compare_on: source.placement.comparison_mode != ComparisonMode::Off,
+            highlight_only: source.placement.comparison_mode == ComparisonMode::OnHighlight,
+            missing_style: source.placement.render_style == RenderStyle::Missing,
+            wrong_style: source.placement.render_style == RenderStyle::WrongBlock,
+            show_wrong: source.show_wrong,
+            opacity: source.placement.opacity,
+            faces: source.faces,
+            outline: source.outline,
+        })
+        .collect();
+    let mut cells = Vec::new();
+    let mut local = Box::new([0u16; 4096]);
+    for (source_index, source) in sources.iter().enumerate() {
         let placement = source.placement;
-        let mut cells: Vec<(i32, i32, i32, usize, u8)> = Vec::new();
-        let mut occluders: HashSet<(i32, i32, i32)> = HashSet::new();
         for wy in origin[1]..origin[1] + 16 {
             for wz in origin[2]..origin[2] + 16 {
                 for wx in origin[0]..origin[0] + 16 {
@@ -963,39 +1084,303 @@ pub fn build_section(
                     else {
                         continue;
                     };
-                    let status = source
-                        .scan_cells
-                        .and_then(|cells| status_at(cells, wx, wy, wz));
-                    let Some(code) = cell_code(source, status) else {
-                        continue;
-                    };
-                    let state_idx = state_index(
-                        host,
-                        state_string,
-                        highlight.as_ref(),
-                        &mut visuals,
-                        &mut visual_by_state,
-                    );
-                    if visuals[state_idx].empty {
+                    let visual = cached_visual(host, &state_string, highlight.as_ref());
+                    if visual.empty {
                         continue;
                     }
-                    if visuals[state_idx].occluder {
-                        occluders.insert((wx, wy, wz));
+                    let block_offset = [
+                        (wx - origin[0]) as f32,
+                        (wy - origin[1]) as f32,
+                        (wz - origin[2]) as f32,
+                    ];
+                    let mut faces: [Vec<FaceTemplate>; 6] = Default::default();
+                    let mut outlines: [Vec<OutlineTemplate>; 6] = Default::default();
+                    for side in 0..6 {
+                        let shade = SIDE_SHADE[side];
+                        for layer in &visual.faces[side] {
+                            let tint = if layer.tint_index >= 0 {
+                                visual
+                                    .block_state
+                                    .and_then(|state| {
+                                        host.block_tint_color(
+                                            state,
+                                            layer.tint_index,
+                                            [wx, wy, wz],
+                                        )
+                                    })
+                                    .map(|c| {
+                                        [
+                                            ((c >> 16) & 0xFF) as u8,
+                                            ((c >> 8) & 0xFF) as u8,
+                                            (c & 0xFF) as u8,
+                                        ]
+                                    })
+                                    .unwrap_or_else(|| {
+                                        let c = crate::render::tint_index_color(
+                                            &visual.block_id,
+                                            layer.tint_index,
+                                        );
+                                        [
+                                            ((c >> 16) & 0xFF) as u8,
+                                            ((c >> 8) & 0xFF) as u8,
+                                            (c & 0xFF) as u8,
+                                        ]
+                                    })
+                            } else {
+                                [255, 255, 255]
+                            };
+                            let tinted = match visual.fallback_rgb {
+                                Some(fb) => mul_rgb(tint, fb),
+                                None => tint,
+                            };
+                            let rgb = shade_rgb(tinted, shade);
+                            let positions = layer.corners.map(|p| {
+                                [
+                                    (block_offset[0] + p[0]).clamp(0.0, 16.0),
+                                    (block_offset[1] + p[1]).clamp(0.0, 16.0),
+                                    (block_offset[2] + p[2]).clamp(0.0, 16.0),
+                                ]
+                            });
+                            faces[side].push(FaceTemplate {
+                                sprite: layer.sprite.clone(),
+                                positions,
+                                uvs: layer.uvs,
+                                color: pack_rgb(rgb),
+                                translucent: layer.translucent,
+                            });
+                        }
+                        if source.outline && highlight.is_some() {
+                            let mut seen: Vec<[[f32; 3]; 4]> = Vec::new();
+                            for layer in &visual.faces[side] {
+                                let duplicate = seen.iter().any(|other| {
+                                    other.iter().zip(layer.corners.iter()).all(|(a, b)| {
+                                        (a[0] - b[0]).abs() < 1.0e-4
+                                            && (a[1] - b[1]).abs() < 1.0e-4
+                                            && (a[2] - b[2]).abs() < 1.0e-4
+                                    })
+                                });
+                                if duplicate {
+                                    continue;
+                                }
+                                seen.push(layer.corners);
+                                outlines[side].extend(outline_strips(
+                                    &layer.corners,
+                                    block_offset,
+                                ));
+                            }
+                        }
                     }
-                    cells.push((wx, wy, wz, state_idx, code));
+                    let local_x = (wx - origin[0]) as usize;
+                    let local_y = (wy - origin[1]) as usize;
+                    let local_z = (wz - origin[2]) as usize;
+                    let idx = local_x + local_z * 16 + local_y * 256;
+                    if cells.len() >= u16::MAX as usize - 1 {
+                        continue;
+                    }
+                    local[idx] = cells.len() as u16 + 1;
+                    cells.push(LayoutCell {
+                        wx,
+                        wy,
+                        wz,
+                        source: source_index as u16,
+                        occluder: visual.occluder,
+                        faces,
+                        outlines,
+                    });
                 }
             }
         }
-        emit_source_cells(
-            host,
-            source,
-            &cells,
-            &occluders,
-            &visuals,
-            highlight.as_ref(),
-            &mut scene,
-        );
     }
+    SectionLayout {
+        origin,
+        cells,
+        local,
+        sources: layout_sources,
+        highlight,
+    }
+}
+
+fn layout_visible(source: &LayoutSource, status: Option<CellStatus>) -> bool {
+    if status == Some(CellStatus::Match) {
+        return false;
+    }
+    if !source.show_wrong
+        && matches!(
+            status,
+            Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+        )
+    {
+        return false;
+    }
+    if source.compare_on {
+        if source.highlight_only
+            && !matches!(
+                status,
+                Some(CellStatus::Missing)
+                    | Some(CellStatus::WrongBlock)
+                    | Some(CellStatus::WrongState)
+            )
+        {
+            return false;
+        }
+        if source.missing_style && status != Some(CellStatus::Missing) {
+            return false;
+        }
+        if source.wrong_style
+            && !matches!(
+                status,
+                Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+            )
+        {
+            return false;
+        }
+    }
+    let alpha = crate::render::ghost_alpha(status, source.opacity);
+    alpha != 0
+}
+
+fn emit_layout_section(
+    layout: &SectionLayout,
+    scan_lists: &[Option<&[ScannedCell]>],
+    scene: &mut SectionScene,
+) {
+    let origin = layout.origin;
+    let mut statuses: Vec<Option<CellStatus>> = Vec::with_capacity(layout.cells.len());
+    let mut visible: Vec<bool> = Vec::with_capacity(layout.cells.len());
+    for cell in &layout.cells {
+        let source = &layout.sources[cell.source as usize];
+        let scan = scan_lists.get(cell.source as usize).copied().flatten();
+        let status = scan.and_then(|cells| status_at(cells, cell.wx, cell.wy, cell.wz));
+        statuses.push(status);
+        visible.push(layout_visible(source, status));
+    }
+    for (cell_index, cell) in layout.cells.iter().enumerate() {
+        if !visible[cell_index] {
+            continue;
+        }
+        let source = &layout.sources[cell.source as usize];
+        let status = statuses[cell_index];
+        let wrong = matches!(
+            status,
+            Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+        );
+        if !source.faces && !source.outline {
+            continue;
+        }
+        let outline_rgb = if wrong {
+            status_rgb_u8(CellStatus::WrongBlock)
+        } else {
+            OUTLINE_NEUTRAL_RGB
+        };
+        for side in 0..6 {
+            let (dx, dy, dz) = SIDE_OFFSETS[side];
+            let nx = cell.wx + dx;
+            let ny = cell.wy + dy;
+            let nz = cell.wz + dz;
+            let same_section = floor_section(nx) == origin[0]
+                && floor_section(ny) == origin[1]
+                && floor_section(nz) == origin[2];
+            if same_section {
+                let lx = (nx - origin[0]) as usize;
+                let ly = (ny - origin[1]) as usize;
+                let lz = (nz - origin[2]) as usize;
+                let neighbor = layout.local[lx + lz * 16 + ly * 256] as usize;
+                if neighbor > 0 {
+                    let ni = neighbor - 1;
+                    let nc = &layout.cells[ni];
+                    if nc.source == cell.source
+                        && nc.occluder
+                        && visible.get(ni).copied().unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
+            }
+            if source.faces {
+                for face in &cell.faces[side] {
+                    let (sprite, color, translucent) = if wrong {
+                        (
+                            layout.highlight.clone().unwrap_or_else(|| face.sprite.clone()),
+                            wrong_color_for(side),
+                            false,
+                        )
+                    } else {
+                        (face.sprite.clone(), face.color, face.translucent)
+                    };
+                    scene.push(
+                        origin,
+                        PreparedQuad {
+                            sprite,
+                            positions: face.positions,
+                            uvs: face.uvs,
+                            color,
+                            light: GHOST_LIGHT,
+                            translucent,
+                        },
+                    );
+                }
+            }
+            if source.outline {
+                if let Some(outline_sprite) = layout.highlight.as_ref() {
+                    let color = pack_rgb(outline_rgb);
+                    for strip in &cell.outlines[side] {
+                        scene.push(
+                            origin,
+                            PreparedQuad {
+                                sprite: outline_sprite.clone(),
+                                positions: strip.positions,
+                                uvs: strip.uvs,
+                                color,
+                                light: GHOST_LIGHT,
+                                translucent: false,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn layout_for(
+    host: &dyn ClientHost,
+    sources: &[SceneSource<'_>],
+    origin: [i32; 3],
+) -> Arc<SectionLayout> {
+    if let Some(existing) = layouts_cell()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&origin)
+        .cloned()
+    {
+        return existing;
+    }
+    let layout = Arc::new(build_layout(host, sources, origin));
+    layouts_cell()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(origin, layout.clone());
+    layout
+}
+
+/// Rebuild only one world section (16x16x16 block origin) of the scene.
+/// Used when a single block changes so the changed section can show the new
+/// status without rebuilding the whole placement or remeshing the terrain.
+/// Block visuals and static face geometry are cached per section; a block
+/// change only re-applies the live comparison statuses to that cache.
+pub fn build_section(
+    host: &dyn ClientHost,
+    sources: &[SceneSource<'_>],
+    origin: [i32; 3],
+) -> Vec<PreparedQuad> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let layout = layout_for(host, sources, origin);
+    let scan_lists: Vec<Option<&[ScannedCell]>> =
+        sources.iter().map(|source| source.scan_cells).collect();
+    let mut scene = SectionScene::default();
+    emit_layout_section(&layout, &scan_lists, &mut scene);
     scene
         .sections
         .remove(&origin)

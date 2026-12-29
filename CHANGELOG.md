@@ -2,6 +2,15 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.5] - 2026-12-29
+
+### Changed
+- Section geometry caches a static per-section block layout (faces, tints, outlines, occluders). A block change now only re-applies live comparison statuses to that cache and publishes the section, with no per-change block lookup loop or host model/tint queries.
+- Layouts are invalidated whenever the full scene key changes, so rotation, mirror, config and layer changes rebuild them safely.
+
+### Tests
+- 163 unit tests passing (2 ignored).
+
 ## [1.4.4] - 2026-12-29
 
 ### Fixed

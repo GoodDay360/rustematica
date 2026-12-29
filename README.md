@@ -2,7 +2,7 @@
 
 <img src="icon.png" alt="Rustematica icon" width="128" align="right">
 
-**Version 1.4.4** · Native Rust port of Litematica for Horizon (Minecraft Java Edition 26.4.1)
+**Version 1.4.5** · Native Rust port of Litematica for Horizon (Minecraft Java Edition 26.4.1)
 
 **English** | **Русский**
 
@@ -47,7 +47,7 @@ It loads Litematica (`.litematic`) and Sponge (`.schem` v2/v3) schematics, rende
 
 ### Installation
 
-1. Install `rustematica.hmod` (in `dist/rustematica-1.4.4.hmod`) into the launcher's `horizon-native-mods` folder.
+1. Install `rustematica.hmod` (in `dist/rustematica-1.4.5.hmod`) into the launcher's `horizon-native-mods` folder.
 2. Build and trust the native code with Horizon Launcher 1.0.14:
    ```sh
    horizon-launcher native-build --trust-native-code --version nightly-2026-12-28-a397cae <path-to-this-folder>
@@ -72,7 +72,7 @@ The automated suite covers 163 tests (format/NBT/litematic/sponge parsing, captu
 horizon-mod.toml, icon.png, Cargo.toml, Cargo.lock, LICENSE, README.md, assets/**, src/**
 ```
 
-The built release artifact is `dist/rustematica-1.4.4.hmod`.
+The built release artifact is `dist/rustematica-1.4.5.hmod`.
 
 ### Removal
 
@@ -121,7 +121,7 @@ See [docs/user-guide.md](docs/user-guide.md) for the full guide and [docs/archit
 
 ```text
 rustematica/
-├── horizon-mod.toml          # mod manifest (id rustematica, version 1.4.4, Horizon pins)
+├── horizon-mod.toml          # mod manifest (id rustematica, version 1.4.5, Horizon pins)
 ├── Cargo.toml / Cargo.lock   # Rust package and pinned dependencies
 ├── icon.png                  # mod icon (512×512)
 ├── README.md                 # English + Russian documentation
@@ -181,7 +181,7 @@ Rustematica is a native Rust port of **Litematica** by **masa** (reference sourc
 
 ### Установка
 
-1. Установите `rustematica.hmod` (в `dist/rustematica-1.4.4.hmod`) в папку `horizon-native-mods`.
+1. Установите `rustematica.hmod` (в `dist/rustematica-1.4.5.hmod`) в папку `horizon-native-mods`.
 2. Соберите и доверьте native-код через Horizon Launcher 1.0.14:
    ```sh
    horizon-launcher native-build --trust-native-code --version nightly-2026-12-28-a397cae <путь-к-папке>
@@ -200,7 +200,7 @@ Rustematica is a native Rust port of **Litematica** by **masa** (reference sourc
 cargo test
 ```
 
-Автоматический набор — 163 теста (форматы/NBT/litematic/sponge, сохранение схем, размещения/слои, проверка мира, материалы и вёрстка списка с иконками, модели, геометрия секций, импорт/копирование/коллизии схем, вёрстка GUI и кнопки, сохранение состояния и миграция, команды, интеграционный тест). Состав релизного пакета `.hmod`: `dist/rustematica-1.4.4.hmod` (`horizon-mod.toml`, `icon.png`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `assets/**`, `src/**`).
+Автоматический набор — 163 теста (форматы/NBT/litematic/sponge, сохранение схем, размещения/слои, проверка мира, материалы и вёрстка списка с иконками, модели, геометрия секций, импорт/копирование/коллизии схем, вёрстка GUI и кнопки, сохранение состояния и миграция, команды, интеграционный тест). Состав релизного пакета `.hmod`: `dist/rustematica-1.4.5.hmod` (`horizon-mod.toml`, `icon.png`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `assets/**`, `src/**`).
 
 ### Удаление
 
