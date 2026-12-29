@@ -342,6 +342,37 @@ impl Placement {
         ))
     }
 
+    /// State string of the placement's block at a world position (rotated and
+    /// mirrored with the placement), when the cell is inside the schematic,
+    /// passes the active layer filter and is not air.
+    pub fn state_string_at(
+        &self,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        player_y: Option<i32>,
+    ) -> Option<String> {
+        let (sx, sy, sz) = self.world_to_schematic(wx, wy, wz)?;
+        let region = self.schematic.region_at(sx, sy, sz)?;
+        let layer = self.layer_of_schematic_y(sy);
+        if !self.layer_matches(layer, player_y) {
+            return None;
+        }
+        let palette_id = region.palette_id_at(sx, sy, sz)?;
+        let entry = region.palette.get(palette_id)?;
+        if entry.is_air() {
+            return None;
+        }
+        Some(
+            crate::schematic::state_transform::transform_entry(
+                entry,
+                self.rotation,
+                self.mirror,
+            )
+            .state_string(),
+        )
+    }
+
     /// Проверить, что мировая позиция внутри размещённой схемы.
     pub fn contains(&self, wx: i32, wy: i32, wz: i32) -> bool {
         let Some((min_x, min_y, min_z, max_x, max_y, max_z)) = self.schematic_bounds() else {

@@ -2,6 +2,16 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.4] - 2026-12-29
+
+### Fixed
+- **Lag when placing or breaking blocks**: block changes no longer rebuild the whole section-geometry scene or call `refresh_biome_colors` (which remeshed every loaded terrain section). Only the changed 16x16x16 section is rebuilt and published; the engine's normal block-update remesh picks it up.
+- **Remote (friend) block changes**: comparison updates now apply immediately for server updates too, without waiting for a debounced full-scene rebuild, so correctly placed blocks stop showing red while a friend is building.
+- Comparison report updates and cell fingerprint updates are now O(1) per changed block instead of rescanning all cells. Section geometry building caches resolved block visuals and handles sections independently.
+
+### Tests
+- 163 unit tests passing (2 ignored); added incremental report/fingerprint tests.
+
 ## [1.4.3] - 2026-12-29
 
 ### Added

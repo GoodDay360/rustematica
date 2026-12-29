@@ -656,7 +656,7 @@ fn update_comparisons_for_block_change(
     wx: i32,
     wy: i32,
     wz: i32,
-) {
+) -> bool {
     let dim = state.dimension.clone();
     let py = player_world_y(host);
     let covering: Vec<Placement> = state
@@ -675,11 +675,12 @@ fn update_comparisons_for_block_change(
         })
         .collect();
     if covering.is_empty() {
-        return;
+        return false;
     }
     let Some(provider) = HostWorldProvider::new(host, &dim) else {
-        return;
+        return false;
     };
+    let mut huge_changed = false;
     for pl in covering {
         let Some((sx, sy, sz)) = pl.world_to_schematic(wx, wy, wz) else {
             continue;
@@ -735,8 +736,10 @@ fn update_comparisons_for_block_change(
         let mut changed = false;
         match (found, new_status) {
             (Ok(i), Some(status)) => {
-                if cache.cells[i].status != status {
+                let old = cache.cells[i].status;
+                if old != status {
                     cache.cells[i].status = status;
+                    cache.report.adjust_cell(Some(old), Some(status));
                     changed = true;
                 }
             }
@@ -749,24 +752,33 @@ fn update_comparisons_for_block_change(
                 cache
                     .cells
                     .sort_unstable_by_key(|c| (c.world.x, c.world.y, c.world.z));
+                cache.report.adjust_cell(None, Some(status));
                 changed = true;
             }
             (Ok(i), None) => {
-                if matches!(
-                    cache.cells[i].status,
-                    CellStatus::Extra | CellStatus::Unknown
-                ) {
+                let old = cache.cells[i].status;
+                if matches!(old, CellStatus::Extra | CellStatus::Unknown) {
                     cache.cells.remove(i);
+                    cache.report.adjust_cell(Some(old), None);
                     changed = true;
                 }
             }
             (Err(_), None) => {}
         }
-        if changed {
-            cache.report = ComparisonReport::from_cells(&cache.cells);
-            cache.fingerprint = crate::compare::scan::cells_fingerprint(&cache.cells);
+        if changed
+            && !expected_is_air
+            && pl.schematic.total_block_count() > FULL_GHOST_DETAILS_UP_TO
+            && pl.visible
+            && pl.opacity > 0
+            && !matches!(
+                pl.render_style,
+                RenderStyle::OriginMarker | RenderStyle::RegionOutline
+            )
+        {
+            huge_changed = true;
         }
     }
+    huge_changed
 }
 
 fn report_summary(report: &ComparisonReport) -> String {
@@ -2534,6 +2546,65 @@ fn sync_section_geometry(
     has_quads || had_quads
 }
 
+/// Rebuild one world section of the huge-placement scene after a block
+/// change inside a placement. The engine remeshes the section automatically
+/// because its real block changed, so no terrain-wide remesh is requested.
+fn rebuild_section_at(host: &dyn mod_api::ClientHost, state: &ModState, pos: [i32; 3]) {
+    let origin = [
+        pos[0].div_euclid(16) * 16,
+        pos[1].div_euclid(16) * 16,
+        pos[2].div_euclid(16) * 16,
+    ];
+    let cfg = state.config.get();
+    if !cfg.enabled {
+        return;
+    }
+    let player_y = player_world_y(host);
+    let show_outline = cfg.show_block_outline;
+    let guards: Vec<_> = state
+        .placements
+        .iter()
+        .filter_map(|p| p.read().ok())
+        .collect();
+    let sources: Vec<render::section_geometry::SceneSource<'_>> = guards
+        .iter()
+        .filter_map(|pl| {
+            let huge = pl.schematic.total_block_count() > FULL_GHOST_DETAILS_UP_TO;
+            let faces = huge;
+            let outline = show_outline;
+            if pl.dimension != state.dimension
+                || !pl.visible
+                || pl.opacity == 0
+                || (!faces && !outline)
+                || matches!(
+                    pl.render_style,
+                    RenderStyle::OriginMarker | RenderStyle::RegionOutline
+                )
+            {
+                return None;
+            }
+            let scan_cells = state
+                .comparisons
+                .get(&pl.id)
+                .filter(|c| c.dimension == pl.dimension)
+                .map(|c| c.cells.as_slice());
+            Some(render::section_geometry::SceneSource {
+                placement: pl,
+                scan_cells,
+                player_world_y: player_y,
+                faces,
+                outline,
+                show_wrong: cfg.show_wrong_blocks,
+            })
+        })
+        .collect();
+    if sources.is_empty() {
+        return;
+    }
+    let quads = render::section_geometry::build_section(host, &sources, origin);
+    render::section_geometry::update_section(origin, quads);
+}
+
 fn reset_section_geometry(sync: &Mutex<SectionSync>) {
     if let Ok(mut state) = sync.lock() {
         *state = SectionSync::default();
@@ -2782,13 +2853,20 @@ impl Hooks for SchematicHooks {
         if !state.in_world || event.dimension != state.dimension {
             return;
         }
-        update_comparisons_for_block_change(
+        let changed = update_comparisons_for_block_change(
             host,
             &mut state,
             event.pos.x,
             event.pos.y,
             event.pos.z,
         );
+        if changed {
+            rebuild_section_at(
+                host,
+                &state,
+                [event.pos.x, event.pos.y, event.pos.z],
+            );
+        }
     }
 
     /// Р РµСЃСѓСЂСЃС‹ РїРµСЂРµР·Р°РіСЂСѓР¶РµРЅС‹.

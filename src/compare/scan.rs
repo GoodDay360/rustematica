@@ -366,36 +366,31 @@ pub fn status_at(cells: &[ScannedCell], x: i32, y: i32, z: i32) -> Option<CellSt
         .map(|index| cells[index].status)
 }
 
-/// Cheap fingerprint of a sorted scan's positions and statuses. Re-verification
-/// with unchanged results keeps the same fingerprint, so cached render meshes
-/// do not rebuild after every periodic auto-verify.
-pub fn cells_fingerprint(cells: &[ScannedCell]) -> u64 {
+/// Fingerprint contribution of one cell. XOR folding keeps the whole-scan
+/// fingerprint order independent, so a single changed cell can update it in
+/// constant time.
+pub fn cell_fingerprint(cell: &ScannedCell) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for cell in cells {
-        for byte in cell.world.x.to_le_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100_0000_01b3);
-        }
-        for byte in cell.world.y.to_le_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100_0000_01b3);
-        }
-        for byte in cell.world.z.to_le_bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x100_0000_01b3);
-        }
-        let status = match cell.status {
-            CellStatus::Match => 1,
-            CellStatus::Missing => 2,
-            CellStatus::WrongBlock => 3,
-            CellStatus::WrongState => 4,
-            CellStatus::Extra => 5,
-            CellStatus::Unknown => 6,
-        };
-        hash ^= status;
+    for value in [cell.world.x as u32 as u64, cell.world.y as u32 as u64, cell.world.z as u32 as u64] {
+        hash ^= value;
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
-    hash
+    let status = match cell.status {
+        CellStatus::Match => 1,
+        CellStatus::Missing => 2,
+        CellStatus::WrongBlock => 3,
+        CellStatus::WrongState => 4,
+        CellStatus::Extra => 5,
+        CellStatus::Unknown => 6,
+    };
+    hash ^= status;
+    hash.wrapping_mul(0x100_0000_01b3)
+}
+
+/// Cheap fingerprint of a scan's positions and statuses. Re-verification with
+/// unchanged results keeps the same fingerprint.
+pub fn cells_fingerprint(cells: &[ScannedCell]) -> u64 {
+    cells.iter().fold(0u64, |acc, cell| acc ^ cell_fingerprint(cell))
 }
 
 /// План обхода области поиска лишних блоков (линейный индекс по сетке).
@@ -909,4 +904,14 @@ mod tests {
         assert_eq!(total, 9);
         assert!(chunks.iter().all(|c| c.wrong_blocks == 0 && c.missing == 0));
     }
+    #[test]
+    fn fingerprint_is_order_independent_and_cell_local() {
+        let a = ScannedCell { world: LocalBlockPos::new(1, 2, 3), schematic: LocalBlockPos::new(0, 0, 0), status: CellStatus::Missing };
+        let b = ScannedCell { world: LocalBlockPos::new(4, 5, 6), schematic: LocalBlockPos::new(0, 0, 0), status: CellStatus::Match };
+        let ab = cells_fingerprint(&[a.clone(), b.clone()]);
+        assert_eq!(ab, cells_fingerprint(&[b.clone(), a.clone()]));
+        let updated = ab ^ cell_fingerprint(&a) ^ cell_fingerprint(&ScannedCell { status: CellStatus::Match, ..a });
+        assert_eq!(updated, cells_fingerprint(&[ScannedCell { status: CellStatus::Match, ..ScannedCell { world: LocalBlockPos::new(1, 2, 3), schematic: LocalBlockPos::new(0, 0, 0), status: CellStatus::Missing } }, b]));
+    }
+
 }
