@@ -2,7 +2,7 @@
 
 <img src="icon.png" alt="Rustematica icon" width="128" align="right">
 
-**Version 1.4.2** · Native Rust port of Litematica for Horizon (Minecraft Java Edition 26.4.1)
+**Version 1.4.3** · Native Rust port of Litematica for Horizon (Minecraft Java Edition 26.4.1)
 
 **English** | **Русский**
 
@@ -28,7 +28,10 @@ It loads Litematica (`.litematic`) and Sponge (`.schem` v2/v3) schematics, rende
 - **Litematica-style full-detail rendering for huge schematics**: placements larger than 512 blocks are rendered by adding every exposed block face to chunk section meshes (`add_section_geometry`), using the player's own block models and sprites (`block_sprites`): real textures, biome tints, multi-layer faces (grass sides), snow layers as thin slabs, torches as their real cuboid models, no downsampling and no missing blocks. This is the same chunk-section rendering model Litematica uses. Huge section-mesh placements are rendered in the terrain pass within loaded chunks (render distance) as solid textured blocks; Horizon's section quads blend by texture alpha only, so the placement opacity setting is not applied to them.
 - **Small placements (≤512 blocks)** keep the per-frame textured model-instance path (`draw_model_instances`): placement opacity and status colour are applied per face, translucent models are depth-tested and sorted far-to-near by the engine.
 - **Smooth on huge schematics**: a per-placement spatial render index feeds the small-placement path; huge placement meshes are cached as an immutable per-section snapshot and rebuilt only when schematic/placement/comparison state changes (debounced). Automatic world verification advances in small steps across ticks instead of freezing on long full scans; manual Verify stays synchronous.
-- **Automatic world verification** (runs even with `Compare: off`): correctly installed blocks are highlighted green; uninstalled blocks use natural textures with `Compare: off` and red/pink status colours with `Compare: on`; wrong block/state cells are highlighted red. On small placements the status colour is combined with the placement's opacity.
+- **World verification and compare highlighting**: correctly placed blocks are hidden so the real world block shows through; unplaced blocks keep their normal ghost textures; only wrong blocks or wrong states are highlighted red (in `Compare: off`, `on` and `highlight` modes). Verification is event-driven: it runs on initial load/add, when a block changes inside a placement, and when **Save state** is pressed, instead of rescanning the world every 2 seconds.
+- **Placement lock**: each placement can be locked on the Places tab (`Lock: ON/OFF`) or with `/rustematica lock [on|off]`; while locked, Move, shift buttons, Alt+arrows, crosshair binding and move commands are disabled for that placement only.
+- **Show/hide the schematic you are standing in**: hotkey `J` (rebindable in Controls) or `/rustematica inside [on|off]` toggles visibility of placements whose bounds contain the player; the Places tab still has Show/Hide for the selected placement.
+- **Placement rotation and mirror keep block states oriented**: stairs, trapdoors, doors, fence gates, logs, signs, rails, fences, walls and panes have their facing, axis, connections, shape, hinge and sign rotation remapped with the schematic transform.
 - **Placement control**: rotate, mirror, move, layers (`all`, `single`, `range`, `above`, `below`, `player`), opacity (small-placement path), render styles, comparison modes (`off`, `on`, `highlight`).
 - **Schematic movement**: Free placement (move via menu or `Alt+arrows` / `Alt+PageUp/PageDown`) and Crosshair binding (schematic edge follows the block under the crosshair).
 - **Easy Place**: right-click or hold right-click a face next to a missing block; Rustematica selects the right hotbar slot automatically, or swaps the item from the main inventory into the selected slot via a normal menu click. If the item is missing from the inventory it stays enabled, shows a hint and waits. Placement uses the normal player `key.use` action.
@@ -43,7 +46,7 @@ It loads Litematica (`.litematic`) and Sponge (`.schem` v2/v3) schematics, rende
 
 ### Installation
 
-1. Install `rustematica.hmod` (in `dist/rustematica-1.4.2.hmod`) into the launcher's `horizon-native-mods` folder.
+1. Install `rustematica.hmod` (in `dist/rustematica-1.4.3.hmod`) into the launcher's `horizon-native-mods` folder.
 2. Build and trust the native code with Horizon Launcher 1.0.14:
    ```sh
    horizon-launcher native-build --trust-native-code --version nightly-2026-12-28-a397cae <path-to-this-folder>
@@ -62,13 +65,13 @@ The mod compiles against the Horizon native SDK (`horizon-mod-api`). In the deve
 cargo test
 ```
 
-The automated suite covers 155 tests (format/NBT/litematic/sponge parsing, capture, placements/layers, verification, materials and icon-list layout, models, section geometry, schema import/copy/collision handling, GUI layout/buttons/preview, schematic preview rasterisation, huge block outlines, per-world persistence and legacy migration, commands, integration). Release package contents:
+The automated suite covers 161 tests (format/NBT/litematic/sponge parsing, capture, placements/layers, verification, materials and icon-list layout, models, section geometry, schema import/copy/collision handling, GUI layout/buttons/preview, schematic preview rasterisation, huge block outlines, per-world persistence and legacy migration, commands, integration). Release package contents:
 
 ```text
 horizon-mod.toml, icon.png, Cargo.toml, Cargo.lock, LICENSE, README.md, assets/**, src/**
 ```
 
-The built release artifact is `dist/rustematica-1.4.2.hmod`.
+The built release artifact is `dist/rustematica-1.4.3.hmod`.
 
 ### Removal
 
@@ -98,7 +101,7 @@ All bindings can be changed in game: **Settings → Controls → Rustematica**.
 
 Root `/rustematica`, short alias `/rtm`:
 
-`help`, `status`, `list`, `schemas`, `reload`, `save`, `gui`, `select-schema`, `add`, `addat`, `select`, `next`, `remove`, `clear`, `pos`/`move`, `rotate`, `mirror`, `layer`, `opacity`, `style`, `compare`, `verify`, `mode`, `bind`, `shift`/`offset`, `visible`, `easyplace`, `settings`, `set`, `materials`, `sel1`, `sel2`, `clear-sel`, `save-schema`.
+`help`, `status`, `list`, `schemas`, `reload`, `save`, `gui`, `select-schema`, `add`, `addat`, `select`, `next`, `remove`, `clear`, `pos`/`move`, `rotate`, `mirror`, `layer`, `opacity`, `style`, `compare`, `verify`, `mode`, `bind`, `shift`/`offset`, `lock`, `inside`, `visible`, `easyplace`, `settings`, `set`, `materials`, `sel1`, `sel2`, `clear-sel`, `save-schema`.
 
 Examples:
 
@@ -117,7 +120,7 @@ See [docs/user-guide.md](docs/user-guide.md) for the full guide and [docs/archit
 
 ```text
 rustematica/
-├── horizon-mod.toml          # mod manifest (id rustematica, version 1.4.2, Horizon pins)
+├── horizon-mod.toml          # mod manifest (id rustematica, version 1.4.3, Horizon pins)
 ├── Cargo.toml / Cargo.lock   # Rust package and pinned dependencies
 ├── icon.png                  # mod icon (512×512)
 ├── README.md                 # English + Russian documentation
@@ -177,7 +180,7 @@ Rustematica is a native Rust port of **Litematica** by **masa** (reference sourc
 
 ### Установка
 
-1. Установите `rustematica.hmod` (в `dist/rustematica-1.4.2.hmod`) в папку `horizon-native-mods`.
+1. Установите `rustematica.hmod` (в `dist/rustematica-1.4.3.hmod`) в папку `horizon-native-mods`.
 2. Соберите и доверьте native-код через Horizon Launcher 1.0.14:
    ```sh
    horizon-launcher native-build --trust-native-code --version nightly-2026-12-28-a397cae <путь-к-папке>
@@ -196,7 +199,7 @@ Rustematica is a native Rust port of **Litematica** by **masa** (reference sourc
 cargo test
 ```
 
-Автоматический набор — 155 тестов (форматы/NBT/litematic/sponge, сохранение схем, размещения/слои, проверка мира, материалы и вёрстка списка с иконками, модели, геометрия секций, импорт/копирование/коллизии схем, вёрстка GUI и кнопки, сохранение состояния и миграция, команды, интеграционный тест). Состав релизного пакета `.hmod`: `dist/rustematica-1.4.2.hmod` (`horizon-mod.toml`, `icon.png`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `assets/**`, `src/**`).
+Автоматический набор — 161 тест (форматы/NBT/litematic/sponge, сохранение схем, размещения/слои, проверка мира, материалы и вёрстка списка с иконками, модели, геометрия секций, импорт/копирование/коллизии схем, вёрстка GUI и кнопки, сохранение состояния и миграция, команды, интеграционный тест). Состав релизного пакета `.hmod`: `dist/rustematica-1.4.3.hmod` (`horizon-mod.toml`, `icon.png`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `assets/**`, `src/**`).
 
 ### Удаление
 
@@ -224,7 +227,7 @@ cargo test
 
 ### Чат-команды
 
-Корень `/rustematica`, короткий алиас `/rtm`: `help`, `status`, `list`, `schemas`, `reload`, `save`, `gui`, `select-schema`, `add`, `addat`, `select`, `next`, `remove`, `clear`, `pos`/`move`, `rotate`, `mirror`, `layer`, `opacity`, `style`, `compare`, `verify`, `mode`, `bind`, `shift`/`offset`, `visible`, `easyplace`, `settings`, `set`, `materials`, `sel1`, `sel2`, `clear-sel`, `save-schema`.
+Корень `/rustematica`, короткий алиас `/rtm`: `help`, `status`, `list`, `schemas`, `reload`, `save`, `gui`, `select-schema`, `add`, `addat`, `select`, `next`, `remove`, `clear`, `pos`/`move`, `rotate`, `mirror`, `layer`, `opacity`, `style`, `compare`, `verify`, `mode`, `bind`, `shift`/`offset`, `lock`, `inside`, `visible`, `easyplace`, `settings`, `set`, `materials`, `sel1`, `sel2`, `clear-sel`, `save-schema`.
 
 Подробнее — [docs/user-guide.md](docs/user-guide.md).
 

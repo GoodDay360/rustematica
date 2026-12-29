@@ -615,6 +615,10 @@ pub fn build_scene(host: &dyn ClientHost, sources: &[SceneSource<'_>]) -> Sectio
             let mut code = 0u8;
             if let Some(scanned) = source.scan_cells {
                 let status = status_at(scanned, wx, wy, wz);
+                // Correctly placed blocks are hidden; the real block shows.
+                if status == Some(CellStatus::Match) {
+                    continue;
+                }
                 if compare_on {
                     if highlight_only
                         && !matches!(
@@ -665,11 +669,10 @@ pub fn build_scene(host: &dyn ClientHost, sources: &[SceneSource<'_>]) -> Sectio
         for &(wx, wy, wz, state_idx, code) in &cells {
             let visual = &visuals[state_idx];
             let status = status_from_code(code);
-            // Matched blocks are always highlighted; other comparison
-            // highlights apply when Compare is on (same rule as the old mesh).
+            // Only wrong blocks/states are highlighted red. Missing blocks
+            // keep their normal textured appearance.
             let flat_status = match status {
-                Some(CellStatus::Match) => Some(CellStatus::Match),
-                Some(st) if compare_on => Some(st),
+                Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState) => Some(status.unwrap()),
                 _ => None,
             };
             let alpha = crate::render::ghost_alpha(status, placement.opacity);

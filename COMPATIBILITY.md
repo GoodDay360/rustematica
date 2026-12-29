@@ -10,7 +10,7 @@ The project is licensed under the **GNU Lesser General Public License v3.0 (`LGP
 
 | Component | Version / commit | Status |
 |-----------|------------------|--------|
-| Mod version | `1.4.2` | Local build |
+| Mod version | `1.4.3` | Local build |
 | Horizon Launcher | `1.0.14` | Tested |
 | Horizon game | Minecraft Java Edition `26.4.1` | Tested |
 | Horizon commit (native) | `a397caeaceaf33013856fcc42e439022effa5edb` | Pinned in manifest |
@@ -25,7 +25,7 @@ The project is licensed under the **GNU Lesser General Public License v3.0 (`LGP
 horizon-launcher native-build --trust-native-code --version nightly-2026-12-28-a397cae <path-to-mod-folder>
 ```
 
-Then install `dist/rustematica-1.4.2.hmod` (or `rustematica.hmod`) into `horizon-native-mods` and restart the game. Put `.litematic`/`.schem` files into `%APPDATA%\rustematica\schemas\` (or use the **Import...** button on the Schemas tab; **Open folder** opens that directory in the file manager). The folder is auto-refreshed about every 2 seconds (new/changed files reload, deleted files unload with their placements), and **Reload** / `/rustematica reload` forces an immediate refresh.
+Then install `dist/rustematica-1.4.3.hmod` (or `rustematica.hmod`) into `horizon-native-mods` and restart the game. Put `.litematic`/`.schem` files into `%APPDATA%\rustematica\schemas\` (or use the **Import...** button on the Schemas tab; **Open folder** opens that directory in the file manager). The folder is auto-refreshed about every 2 seconds (new/changed files reload, deleted files unload with their placements), and **Reload** / `/rustematica reload` forces an immediate refresh.
 
 ## Schematic format compatibility
 

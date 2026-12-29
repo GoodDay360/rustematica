@@ -1,6 +1,8 @@
 //! Отчёт о сравнении.
 
-use crate::compare::scan::ChunkScanResult;
+use std::collections::BTreeMap;
+
+use crate::compare::scan::{ChunkScanResult, ScannedCell};
 
 /// Агрегированный отчёт о сравнении.
 #[derive(Clone, Debug)]
@@ -44,6 +46,32 @@ impl ComparisonReport {
         }
 
         report
+    }
+
+    /// Собрать отчёт заново из списка клеток (после точечного обновления).
+    pub fn from_cells(cells: &[ScannedCell]) -> Self {
+        let mut per_chunk: BTreeMap<(i32, i32), ChunkScanResult> = BTreeMap::new();
+        for cell in cells {
+            let key = (cell.world.x >> 4, cell.world.z >> 4);
+            let entry = per_chunk.entry(key).or_insert_with(|| ChunkScanResult {
+                chunk_x: key.0,
+                chunk_z: key.1,
+                matches: 0,
+                missing: 0,
+                wrong_blocks: 0,
+                wrong_states: 0,
+                extras: 0,
+            });
+            match cell.status {
+                crate::compare::block_state::CellStatus::Match => entry.matches += 1,
+                crate::compare::block_state::CellStatus::Missing => entry.missing += 1,
+                crate::compare::block_state::CellStatus::WrongBlock => entry.wrong_blocks += 1,
+                crate::compare::block_state::CellStatus::WrongState => entry.wrong_states += 1,
+                crate::compare::block_state::CellStatus::Extra => entry.extras += 1,
+                crate::compare::block_state::CellStatus::Unknown => {}
+            }
+        }
+        Self::from_chunk_results(per_chunk.into_values().collect())
     }
 
     /// Процент выполнения (сколько блоков на месте).

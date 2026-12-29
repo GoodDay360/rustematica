@@ -2,6 +2,21 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.3] - 2026-12-29
+
+### Added
+- **Per-placement lock**: `Placement.locked` is saved in the per-world state, with a `Lock: ON/OFF` button on the Places tab and `/rustematica lock [on|off]`. While locked, Move, shift buttons, Alt+arrows, crosshair binding, To player and move commands are refused for that placement only.
+- **Show/hide placements at the player**: hotkey `J` (rebindable in Controls) and `/rustematica inside [on|off]` toggle visibility of placements whose bounds contain the player; the Places Show/Hide button still controls the selected placement.
+- **Oriented block states follow placement rotation and mirror**: stairs, trapdoors, doors, fence gates, logs, signs, rails, fences, walls, panes, chests and buttons remap facing, axis, connections, shape, hinge and sign rotation consistently with the schematic transform.
+
+### Changed
+- **Compare/highlight rendering**: correctly placed blocks are no longer drawn as ghosts (the real block shows), unplaced blocks keep their normal ghost textures, and only wrong blocks/states are highlighted red. Applies to small placements, huge section-geometry placements and the LOD path.
+- **Event-driven verification**: the periodic 2-second auto scan is removed. Statuses update on initial scan, on `client_block_changed` for blocks inside a placement, and when **Save state** is pressed; a changed block updates only its cell in cached comparisons.
+- Updated version metadata to `1.4.3`. Release package: `dist/rustematica-1.4.3.hmod`.
+
+### Tests
+- 161 unit tests passing (2 ignored) against the `a397cae` SDK; native build verified with Horizon Launcher 1.0.14 on Nightly 2026-12-28 (`a397cae`). Checked with `Japanese_Estate_Complete.litematic` (122x41x124, 62,750 blocks) rotated 90 degrees, lock and inside-visibility hotkey in game.
+
 ## [1.4.2] - 2026-12-29
 
 ### Changed

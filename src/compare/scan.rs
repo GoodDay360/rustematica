@@ -302,7 +302,7 @@ pub fn scan_cells(
             });
             continue;
         }
-        let status = world.compare_expected(wx, wy, wz, block.entry);
+        let status = world.compare_expected(wx, wy, wz, &block.entry);
         cells.push(ScannedCell {
             world: block.world,
             schematic: block.schematic,
@@ -513,7 +513,7 @@ impl ScanProgress {
                             );
                             continue;
                         }
-                        let status = world.compare_expected(wx, wy, wz, block.entry);
+                        let status = world.compare_expected(wx, wy, wz, &block.entry);
                         push_scanned_cell(
                             &mut self.cells,
                             &mut self.chunks,

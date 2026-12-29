@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::compare::block_state::CellStatus;
 use crate::compare::report::ComparisonReport;
-use crate::compare::scan::{scan_placement_detailed, HostWorldProvider, ScanProgress};
+use crate::compare::scan::{scan_placement_detailed, HostWorldProvider, ScanProgress, WorldDataProvider};
 use crate::gui::{
     apply_scroll, ensure_materials_cache, hit_test_gui, prepare_materials_cache, render_gui,
     GuiAction, SCROLL_BUTTON_STEP, TAB_COUNT, WHEEL_STEP,
@@ -81,7 +81,6 @@ const FULL_GHOST_DETAILS_UP_TO: usize = 512;
 /// Quads kept free for fallback cubes of detailed blocks after the LOD mesh.
 const FALLBACK_QUAD_RESERVE: usize = 64;
 /// РРЅС‚РµСЂРІР°Р» Р°РІС‚Рѕ-РїСЂРѕРІРµСЂРєРё РјРёСЂР° РІ С‚РёРєР°С… (РѕРєРѕР»Рѕ 2 СЃРµРєСѓРЅРґ).
-const AUTO_VERIFY_TICKS: i32 = 40;
 /// Р‘СЋРґР¶РµС‚ СЃС‹СЂС‹С… РєР»РµС‚РѕРє Р°РІС‚Рѕ-РїСЂРѕРІРµСЂРєРё Р·Р° РѕРґРёРЅ РєР»РёРµРЅС‚СЃРєРёР№ С‚РёРє.
 const AUTO_VERIFY_CELLS_PER_TICK: usize = 4096;
 /// Р”РѕРїРѕР»РЅРёС‚РµР»СЊРЅС‹Р№ Р»РёРјРёС‚ РІСЂРµРјРµРЅРё РЅР° Р°РІС‚Рѕ-РїСЂРѕРІРµСЂРєСѓ Р·Р° С‚РёРє (РјСЃ), С‡С‚РѕР±С‹
@@ -202,9 +201,6 @@ fn fallback_block_color(block: &render::GhostBlockData) -> u32 {
             CellStatus::WrongBlock | CellStatus::WrongState
         ) {
             return ((alpha as u32) << 24) | 0x00FF_2424;
-        }
-        if status == CellStatus::Match || block.color_by_status {
-            return ((alpha as u32) << 24) | render::status_rgb(Some(status));
         }
     }
     let approx = approximate_block_rgb(block_id);
@@ -626,6 +622,153 @@ fn advance_auto_verify_tick(host: &dyn mod_api::ClientHost, state: &mut ModState
     }
 }
 
+/// Queue every placement in the current dimension for an incremental scan.
+fn enqueue_verify_all(state: &mut ModState) {
+    let dim = state.dimension.clone();
+    let ids: Vec<Uuid> = state
+        .placements
+        .iter()
+        .filter_map(|p| {
+            let pl = p.read().ok()?;
+            (pl.dimension == dim).then_some(pl.id)
+        })
+        .collect();
+    for id in ids {
+        if state.auto_verify_queue.contains(&id) {
+            continue;
+        }
+        let already_active = state
+            .auto_verify_progress
+            .as_ref()
+            .is_some_and(|p| p.placement_id() == id);
+        if !already_active {
+            state.auto_verify_queue.push(id);
+        }
+    }
+}
+
+/// Update cached comparison statuses for one changed world block. Only
+/// placements that cover the changed position are touched; a placement with
+/// no cache yet is queued for a full scan.
+fn update_comparisons_for_block_change(
+    host: &dyn mod_api::ClientHost,
+    state: &mut ModState,
+    wx: i32,
+    wy: i32,
+    wz: i32,
+) {
+    let dim = state.dimension.clone();
+    let py = player_world_y(host);
+    let covering: Vec<Placement> = state
+        .placements
+        .iter()
+        .filter_map(|guard| {
+            let pl = guard.read().ok()?.clone();
+            if pl.dimension != dim {
+                return None;
+            }
+            let (min_x, min_y, min_z, max_x, max_y, max_z) = pl.world_bounds()?;
+            if wx < min_x || wx > max_x || wy < min_y || wy > max_y || wz < min_z || wz > max_z {
+                return None;
+            }
+            Some(pl)
+        })
+        .collect();
+    if covering.is_empty() {
+        return;
+    }
+    let Some(provider) = HostWorldProvider::new(host, &dim) else {
+        return;
+    };
+    for pl in covering {
+        let Some((sx, sy, sz)) = pl.world_to_schematic(wx, wy, wz) else {
+            continue;
+        };
+        let Some(region) = pl.schematic.region_at(sx, sy, sz) else {
+            continue;
+        };
+        let layer = pl.layer_of_schematic_y(sy);
+        if !pl.layer_matches(layer, py) {
+            continue;
+        }
+        let expected_id = region.palette_id_at(sx, sy, sz).unwrap_or(0);
+        let raw_entry = region.palette.get(expected_id);
+        let expected_is_air = raw_entry.map(|e| e.is_air()).unwrap_or(true);
+        let transformed = raw_entry
+            .map(|e| crate::schematic::state_transform::transform_entry(e, pl.rotation, pl.mirror));
+        let expected_entry = transformed.as_deref();
+        if expected_is_air {
+            let Some((min_x, min_y, min_z, max_x, max_y, max_z)) = pl.world_bounds() else {
+                continue;
+            };
+            let volume = (max_x as i64 - min_x as i64 + 1)
+                .max(0)
+                .saturating_mul((max_y as i64 - min_y as i64 + 1).max(0))
+                .saturating_mul((max_z as i64 - min_z as i64 + 1).max(0));
+            if volume > crate::compare::scan::MAX_EXTRA_SCAN_VOLUME as i64 {
+                continue;
+            }
+        }
+        if !state.comparisons.contains_key(&pl.id) {
+            if !state.auto_verify_queue.contains(&pl.id) {
+                state.auto_verify_queue.push(pl.id);
+            }
+            continue;
+        }
+        let Some(cache) = state.comparisons.get_mut(&pl.id) else {
+            continue;
+        };
+        if cache.dimension != dim {
+            continue;
+        }
+        let world = LocalBlockPos::new(wx, wy, wz);
+        let new_status = if expected_is_air {
+            provider
+                .is_extra_block(wx, wy, wz)
+                .then_some(CellStatus::Extra)
+        } else {
+            expected_entry.map(|entry| provider.compare_expected(wx, wy, wz, entry))
+        };
+        let found = cache
+            .cells
+            .binary_search_by_key(&(wx, wy, wz), |c| (c.world.x, c.world.y, c.world.z));
+        let mut changed = false;
+        match (found, new_status) {
+            (Ok(i), Some(status)) => {
+                if cache.cells[i].status != status {
+                    cache.cells[i].status = status;
+                    changed = true;
+                }
+            }
+            (Err(_), Some(status)) => {
+                cache.cells.push(crate::compare::scan::ScannedCell {
+                    world,
+                    schematic: LocalBlockPos::new(sx, sy, sz),
+                    status,
+                });
+                cache
+                    .cells
+                    .sort_unstable_by_key(|c| (c.world.x, c.world.y, c.world.z));
+                changed = true;
+            }
+            (Ok(i), None) => {
+                if matches!(
+                    cache.cells[i].status,
+                    CellStatus::Extra | CellStatus::Unknown
+                ) {
+                    cache.cells.remove(i);
+                    changed = true;
+                }
+            }
+            (Err(_), None) => {}
+        }
+        if changed {
+            cache.report = ComparisonReport::from_cells(&cache.cells);
+            cache.fingerprint = crate::compare::scan::cells_fingerprint(&cache.cells);
+        }
+    }
+}
+
 fn report_summary(report: &ComparisonReport) -> String {
     format!(
         "{} {:.0}% | ok {} miss {} wrong {} state {} extra {}",
@@ -872,6 +1015,7 @@ fn placement_block_at(
     if entry.is_air() {
         return None;
     }
+    let entry = crate::schematic::state_transform::transform_entry(entry, pl.rotation, pl.mirror);
     Some((entry.block_id.clone(), entry.state_string().to_string()))
 }
 
@@ -1341,6 +1485,14 @@ fn apply_gui_action_inner(
             }
         }
         GuiAction::MoveToPlayer => {
+            if state
+                .current_placement_clone()
+                .map(|p| p.locked)
+                .unwrap_or(false)
+            {
+                placement_locked_notice(state);
+                return;
+            }
             let Some(origin) = player_origin(host) else {
                 state.status_message = Some(pick(lang, "Player position unavailable", "Позиция игрока недоступна").into());
                 return;
@@ -1647,16 +1799,21 @@ fn apply_gui_action_inner(
                 );
             }
         }
+        GuiAction::ToggleLocked => {
+            toggle_placement_lock(state);
+        }
         GuiAction::SaveState => {
             if state.save_persistent_state() {
+                state.cancel_auto_verify(None);
+                enqueue_verify_all(state);
                 let where_to = state
                     .world_label
                     .clone()
                     .unwrap_or_else(|| "global config".into());
                 state.status_message = Some(either(
                     lang,
-                    format!("Saved world state ({where_to}) and config.json"),
-                    format!("Сохранено состояние мира ({where_to}) и config.json"),
+                    format!("Saved world state ({where_to}) and config.json; verifying placements"),
+                    format!("Сохранено состояние мира ({where_to}) и config.json; проверка размещений"),
                 ));
             } else {
                 state.status_message = Some(
@@ -1706,12 +1863,118 @@ fn crosshair_target_origin(host: &dyn mod_api::ClientHost, pl: &Placement) -> Op
     Some(pl.origin_for_world_min(LocalBlockPos::new(tx, ty, tz)))
 }
 
+fn placement_locked_notice(state: &mut ModState) {
+    let lang = state.ui_language;
+    state.status_message = Some(
+        pick(
+            lang,
+            "Placement is locked: unlock it on the Places tab or use /rustematica lock off",
+            "Размещение заблокировано: снимите блокировку на вкладке Размещения или выполните /rustematica lock off",
+        )
+        .into(),
+    );
+}
+
+fn toggle_placement_lock(state: &mut ModState) {
+    let lang = state.ui_language;
+    let Some(pl) = state.current_placement_clone() else {
+        state.status_message = Some(pick(lang, "No active placement", "Нет активного размещения").into());
+        return;
+    };
+    let locked = !pl.locked;
+    state.update_placement(pl.id, |p| {
+        p.locked = locked;
+        if locked {
+            p.moving = false;
+        }
+    });
+    let _ = state.save_persistent_state();
+    state.status_message = Some(if locked {
+        pick(
+            lang,
+            "Placement locked: moving is disabled",
+            "Размещение заблокировано: перемещение отключено",
+        )
+        .into()
+    } else {
+        pick(
+            lang,
+            "Placement unlocked: moving is enabled",
+            "Размещение разблокировано: перемещение включено",
+        )
+        .into()
+    });
+}
+
+/// Toggle visibility of placements whose bounds contain the player, for the hotkey.
+fn toggle_inside_visible(host: &dyn mod_api::ClientHost, state: &mut ModState) {
+    let lang = state.ui_language;
+    let Some(pos) = player_origin(host) else {
+        state.status_message = Some(pick(lang, "Player position is unavailable", "Позиция игрока недоступна").into());
+        return;
+    };
+    let dim = state.dimension.clone();
+    let mut ids: Vec<Uuid> = Vec::new();
+    for guard in &state.placements {
+        let Ok(pl) = guard.read() else {
+            continue;
+        };
+        if pl.dimension != dim {
+            continue;
+        }
+        if let Some((min_x, min_y, min_z, max_x, max_y, max_z)) = pl.world_bounds() {
+            if (min_x..=max_x).contains(&pos.x)
+                && (min_y..=max_y).contains(&pos.y)
+                && (min_z..=max_z).contains(&pos.z)
+            {
+                ids.push(pl.id);
+            }
+        }
+    }
+    if ids.is_empty() {
+        state.status_message = Some(
+            pick(
+                lang,
+                "No placement contains your position",
+                "Ни одно размещение не содержит вашу позицию",
+            )
+            .into(),
+        );
+        return;
+    }
+    let any_visible = ids
+        .iter()
+        .any(|id| state.placement_clone(*id).map(|p| p.visible).unwrap_or(false));
+    let show = !any_visible;
+    for id in &ids {
+        state.update_placement(*id, |p| p.visible = show);
+    }
+    let _ = state.save_persistent_state();
+    state.status_message = Some(if show {
+        either(
+            lang,
+            format!("Shown {} placement(s) at your position", ids.len()),
+            format!("Показано размещений у вашей позиции: {}", ids.len()),
+        )
+    } else {
+        either(
+            lang,
+            format!("Hidden {} placement(s) at your position", ids.len()),
+            format!("Скрыто размещений у вашей позиции: {}", ids.len()),
+        )
+    });
+}
+
 fn set_move_mode(host: &dyn mod_api::ClientHost, state: &mut ModState, mode: PlacementMode) {
     let lang = state.ui_language;
     let Some(pl) = state.current_placement_clone() else {
         state.status_message = Some(pick(lang, "No active placement", "Нет активного размещения").into());
         return;
     };
+    if pl.locked {
+        placement_locked_notice(state);
+        return;
+    }
     let mut new_origin = None;
     if pl.moving {
         match mode {
@@ -1769,6 +2032,14 @@ fn toggle_moving(host: &dyn mod_api::ClientHost, state: &mut ModState) {
         state.status_message = Some(pick(lang, "No active placement", "Нет активного размещения").into());
         return;
     };
+    if pl.locked {
+        if pl.moving {
+            state.update_placement(pl.id, |p| p.moving = false);
+            let _ = state.save_persistent_state();
+        }
+        placement_locked_notice(state);
+        return;
+    }
     if pl.moving {
         state.update_placement(pl.id, |p| p.moving = false);
         let _ = state.save_persistent_state();
@@ -1816,6 +2087,14 @@ fn toggle_moving(host: &dyn mod_api::ClientHost, state: &mut ModState) {
 }
 
 fn shift_origin(state: &mut ModState, dx: i32, dy: i32, dz: i32) {
+    if state
+        .current_placement_clone()
+        .map(|p| p.locked)
+        .unwrap_or(false)
+    {
+        placement_locked_notice(state);
+        return;
+    }
     if let Some(id) = with_current_placement(state, |p| p.shift_origin(dx, dy, dz)) {
         state.invalidate_comparison(id);
         let _ = state.save_persistent_state();
@@ -1841,7 +2120,7 @@ fn update_crosshair_binding(host: &dyn mod_api::ClientHost, state: &mut ModState
     let Some(pl) = state.placement_clone(id) else {
         return;
     };
-    if !pl.moving || pl.placement_mode != PlacementMode::Crosshair {
+    if pl.locked || !pl.moving || pl.placement_mode != PlacementMode::Crosshair {
         return;
     }
     if host.current_screen().is_some() {
@@ -2027,6 +2306,7 @@ fn run_hotkey_action(host: &mut dyn mod_api::ClientHost, state: &mut ModState, i
                 ),
             }
         }
+        "toggle_inside_visible" => toggle_inside_visible(host, state),
         "move_toggle" => toggle_moving(host, state),
         "move_x_neg" => shift_origin(state, -1, 0, 0),
         "move_x_pos" => shift_origin(state, 1, 0, 0),
@@ -2319,6 +2599,7 @@ impl Hooks for SchematicHooks {
         state.hotkey_was_down = vec![false; keybinds::HOTKEYS.len()];
         scroll_placement_into_view(&mut state);
         ensure_materials_cache(&mut state);
+        enqueue_verify_all(&mut state);
         let lang = state.ui_language;
         state.status_message = Some(if lang == Lang::Ru {
             match &state.world_label {
@@ -2476,6 +2757,26 @@ impl Hooks for SchematicHooks {
         reset_section_geometry(&self.section_sync);
     }
 
+    /// A block changed in the client world: update only cached cells of
+    /// placements covering that position.
+    fn client_block_changed(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ClientBlockChangedEvent<'_>,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        if !state.in_world || event.dimension != state.dimension {
+            return;
+        }
+        update_comparisons_for_block_change(
+            host,
+            &mut state,
+            event.pos.x,
+            event.pos.y,
+            event.pos.z,
+        );
+    }
+
     /// Р РµСЃСѓСЂСЃС‹ РїРµСЂРµР·Р°РіСЂСѓР¶РµРЅС‹.
     fn client_resources_reloaded(
         &self,
@@ -2571,36 +2872,9 @@ impl Hooks for SchematicHooks {
         // РђРІС‚Рѕ-РѕР±РЅРѕРІР»РµРЅРёРµ РєСЌС€Р° СЃСЂР°РІРЅРµРЅРёСЏ РґР»СЏ РІСЃРµС… СЂР°Р·РјРµС‰РµРЅРёР№ РІ С‚РµРєСѓС‰РµРј РёР·РјРµСЂРµРЅРёРё
         // (РІ С‚РѕРј С‡РёСЃР»Рµ РїСЂРё Compare: off вЂ” С‡С‚РѕР±С‹ СѓСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹Рµ Р±Р»РѕРєРё РЅРµ РїРµСЂРµРєСЂС‹РІР°Р»РёСЃСЊ
         // РїСЂРёР·СЂР°РєРѕРј). Р•СЃР»Рё РєСЌС€Р° РµС‰С‘ РЅРµС‚, СЃРєР°РЅРёСЂСѓРµРј СЃСЂР°Р·Сѓ РЅР° СЃР»РµРґСѓСЋС‰РµРј С‚РёРєРµ.
-        state.verify_tick_counter = state.verify_tick_counter.wrapping_add(1);
-        let dimension = state.dimension.clone();
-        let mut ids: Vec<Uuid> = Vec::new();
-        let mut needs_initial_scan = false;
-        for p in &state.placements {
-            if let Ok(guard) = p.read() {
-                if guard.dimension == dimension {
-                    ids.push(guard.id);
-                    if !state.comparisons.contains_key(&guard.id) {
-                        needs_initial_scan = true;
-                    }
-                }
-            }
-        }
-        let verify_due = state.verify_tick_counter >= AUTO_VERIFY_TICKS
-            || (needs_initial_scan && state.verify_tick_counter >= 10);
-        if verify_due {
-            state.verify_tick_counter = 0;
-            for id in ids {
-                let already_active = state
-                    .auto_verify_progress
-                    .as_ref()
-                    .is_some_and(|p| p.placement_id() == id);
-                if !already_active && !state.auto_verify_queue.contains(&id) {
-                    state.auto_verify_queue.push(id);
-                }
-            }
-        }
-        // РђРІС‚Рѕ-РїСЂРѕРІРµСЂРєР° РёРґС‘С‚ РїРѕС€Р°РіРѕРІРѕ РєР°Р¶РґС‹Р№ С‚РёРє: РЅР° РѕРіСЂРѕРјРЅС‹С… СЃС…РµРјР°С… СЃРєР°РЅ
-        // СЂР°СЃС‚СЏРіРёРІР°РµС‚СЃСЏ РЅР° РЅРµСЃРєРѕР»СЊРєРѕ С‚РёРєРѕРІ, РЅРѕ РЅРµ РІС‹Р·С‹РІР°РµС‚ С„СЂРёР·РѕРІ.
+        // Verification is event-driven: initial scans, block changes at
+        // placement cells, and the Save state button queue work; nothing
+        // rescans the world periodically.
         advance_auto_verify_tick(&*host, &mut state);
 
         if let Some(result) = crate::schema_files::take_pick_result() {
@@ -2891,7 +3165,10 @@ impl Hooks for SchematicHooks {
                 }
                 let block_state = resolved.block_state;
                 let opacity = ((block.color >> 24) & 0xFF) as u8;
-                let tint_status = if block.status == Some(CellStatus::Match) || block.color_by_status {
+                let tint_status = if matches!(
+                    block.status,
+                    Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+                ) {
                     block.status
                 } else {
                     None
@@ -3249,27 +3526,24 @@ mod tests {
     }
 
     #[test]
-    fn ghost_model_tint_keeps_alpha_and_status_color() {
+    fn ghost_model_tint_is_neutral_except_wrong_red() {
         assert_eq!(ghost_model_tint(None, 170), 0xAAFF_FFFF);
-        // РћС‚СЃСѓС‚СЃС‚РІСѓСЋС‰РёРµ Р±Р»РѕРєРё РїРѕР»СѓРїСЂРѕР·СЂР°С‡РЅС‹Рµ, СѓСЃС‚Р°РЅРѕРІР»РµРЅРЅС‹Рµ вЂ” РїР»РѕС‚РЅР°СЏ Р·РµР»С‘РЅР°СЏ РїРѕРґСЃРІРµС‚РєР°.
         assert_eq!(effective_ghost_alpha(Some(CellStatus::Missing), 170), 170);
         assert_eq!(
             ghost_model_tint(Some(CellStatus::Missing), 170),
-            (170u32 << 24) | 0x00FF_8F8F
+            0xAAFF_FFFF
         );
-        let match_alpha = effective_ghost_alpha(Some(CellStatus::Match), 170);
-        assert_eq!(match_alpha, 235);
-        assert_eq!(
-            ghost_model_tint(Some(CellStatus::Match), 170),
-            (235u32 << 24) | 0x009C_FF9C
-        );
+        assert_eq!(effective_ghost_alpha(Some(CellStatus::Match), 170), 0);
         assert_eq!(effective_ghost_alpha(Some(CellStatus::WrongBlock), 0), 0);
         assert_eq!(effective_ghost_alpha(Some(CellStatus::WrongBlock), 255), 255);
         assert_eq!(
             ghost_model_tint(Some(CellStatus::WrongBlock), 255),
-            (255u32 << 24) | 0x00FF_2424
+            0xFFFF_2424
         );
-        assert!(match_alpha > effective_ghost_alpha(Some(CellStatus::Missing), 170));
+        assert_eq!(
+            ghost_model_tint(Some(CellStatus::WrongState), 170),
+            (240u32 << 24) | 0x00FF_2424
+        );
     }
 
     #[test]
