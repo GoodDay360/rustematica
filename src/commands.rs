@@ -388,12 +388,13 @@ fn reply_settings(host: &mut dyn ClientHost, state: &mut ModState) {
         host,
         state,
         format!(
-            "Settings: ghost_opacity={} easy_place_throttle={} show_region_outline={} show_block_outline={} show_origin_marker={} enabled={}",
+            "Settings: ghost_opacity={} easy_place_throttle={} show_region_outline={} show_block_outline={} show_origin_marker={} show_wrong_blocks={} enabled={}",
             c.ghost_opacity,
             c.easy_place_throttle,
             c.show_region_outline,
             c.show_block_outline,
             c.show_origin_marker,
+            c.show_wrong_blocks,
             c.enabled
         ),
     );
@@ -1176,6 +1177,16 @@ pub fn execute(host: &mut dyn ClientHost, state: &mut ModState, args: &[String])
                     let _ = state.save_persistent_state();
                     say(host, state, format!("show_block_outline={}", if v { "on" } else { "off" }));
                 }
+                "show_wrong_blocks" | "show_wrong" | "wrong" | "wrong_blocks" => {
+                    let Some(v) = parse_bool(value) else {
+                        say(host, state, "show_wrong must be on/off");
+                        return true;
+                    };
+                    cfg.show_wrong_blocks = v;
+                    state.config.set(cfg);
+                    let _ = state.save_persistent_state();
+                    say(host, state, format!("show_wrong_blocks={}", if v { "on" } else { "off" }));
+                }
                 "show_origin_marker" | "origin" => {
                     let Some(v) = parse_bool(value) else {
                         say(host, state, "origin must be on/off");
@@ -1237,7 +1248,7 @@ pub fn execute(host: &mut dyn ClientHost, state: &mut ModState, args: &[String])
                     say(
                         host,
                         state,
-                        "Keys: ghost_opacity, easy_place_throttle, show_region_outline, show_block_outline, show_origin_marker, enabled, author, description, air, unloaded",
+                        "Keys: ghost_opacity, easy_place_throttle, show_region_outline, show_block_outline, show_origin_marker, show_wrong_blocks, enabled, author, description, air, unloaded",
                     );
                 }
             }

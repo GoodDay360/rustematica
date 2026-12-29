@@ -10,7 +10,8 @@ All notable changes to Rustematica are documented here.
 - **Oriented block states follow placement rotation and mirror**: stairs, trapdoors, doors, fence gates, logs, signs, rails, fences, walls, panes, chests and buttons remap facing, axis, connections, shape, hinge and sign rotation consistently with the schematic transform.
 
 ### Changed
-- **Compare/highlight rendering**: correctly placed blocks are no longer drawn as ghosts (the real block shows), unplaced blocks keep their normal ghost textures, and only wrong blocks/states are highlighted red. Applies to small placements, huge section-geometry placements and the LOD path.
+- **Compare/highlight rendering**: correctly placed blocks are no longer drawn as ghosts (the real block shows), unplaced blocks keep their normal ghost textures, and only wrong blocks/states are highlighted red. Applies to small placements and huge section-geometry placements.
+- **Wrong-block highlight toggle**: Settings tab has a `Wrong: ON/OFF` button (also `/rustematica set show_wrong on|off`) that hides red wrong-block/wrong-state ghosts while keeping verification counts, so temporary blocks like chests do not look like placement mistakes.
 - **Event-driven verification**: the periodic 2-second auto scan is removed. Statuses update on initial scan, on `client_block_changed` for blocks inside a placement, and when **Save state** is pressed; a changed block updates only its cell in cached comparisons.
 - Updated version metadata to `1.4.3`. Release package: `dist/rustematica-1.4.3.hmod`.
 

@@ -702,6 +702,7 @@ pub fn collect_placement_blocks(
     camera: [f64; 3],
     view_distance: f64,
     player_world_y: Option<i32>,
+    show_wrong: bool,
 ) -> Vec<GhostBlockData> {
     let mut blocks = Vec::new();
     if !placement.visible {
@@ -736,6 +737,15 @@ pub fn collect_placement_blocks(
             None
         };
         if has_scan_data && status == Some(CellStatus::Match) {
+            continue;
+        }
+        if has_scan_data
+            && !show_wrong
+            && matches!(
+                status,
+                Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+            )
+        {
             continue;
         }
         if show_status && has_scan_data {
@@ -815,6 +825,7 @@ pub fn collect_placement_blocks_indexed(
     view_distance: f64,
     player_world_y: Option<i32>,
     limit: usize,
+    show_wrong: bool,
 ) -> Vec<GhostBlockData> {
     if !placement.visible || limit == 0 {
         return Vec::new();
@@ -854,6 +865,15 @@ pub fn collect_placement_blocks_indexed(
                 None
             };
             if has_scan_data && status == Some(CellStatus::Match) {
+                return None;
+            }
+            if has_scan_data
+                && !show_wrong
+                && matches!(
+                    status,
+                    Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+                )
+            {
                 return None;
             }
             if status_filter_active {
@@ -1035,6 +1055,7 @@ mod tests {
                 camera,
                 100.0,
                 Some(64),
+                true,
             );
             let mut indexed = collect_placement_blocks_indexed(
                 &placement,
@@ -1045,6 +1066,7 @@ mod tests {
                 100.0,
                 Some(64),
                 1000,
+                true,
             );
             let key = |b: &GhostBlockData| {
                 (
@@ -1075,6 +1097,7 @@ mod tests {
             100.0,
             Some(64),
             3,
+            true,
         );
         assert_eq!(limited.len(), 3);
     }
@@ -1117,6 +1140,7 @@ mod tests {
             [0.0, 64.0, 0.0],
             100.0,
             Some(64),
+            true,
         );
         assert_eq!(blocks.len(), 3);
         assert!(blocks.iter().all(|b| b.world_x != 0));
@@ -1130,6 +1154,17 @@ mod tests {
                     | crate::render::baked::WRONG_RGB
             );
         }
+        // Hiding wrong blocks leaves only the missing ghost.
+        let hidden_wrong = collect_placement_blocks(
+            &placement,
+            Some(&cells),
+            [0.0, 64.0, 0.0],
+            100.0,
+            Some(64),
+            false,
+        );
+        assert_eq!(hidden_wrong.len(), 1);
+        assert_eq!(hidden_wrong[0].status, Some(CellStatus::Missing));
     }
 
     #[test]

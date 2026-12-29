@@ -130,6 +130,8 @@ pub enum GuiAction {
     ToggleOutline,
     /// Переключить окантовку неустановленных блоков.
     ToggleBlockOutline,
+    /// Показывать/скрывать красную подсветку неправильных блоков.
+    ToggleWrongBlocks,
     /// Переключить маркер начала координат.
     ToggleOrigin,
     /// Включить/выключить Easy Place.
@@ -1648,6 +1650,16 @@ fn build_settings_tab(lb: &mut LayoutBuilder, state: &ModState, cx: f32, cy: f32
             (save_label.into(), GuiAction::SaveState, true, COL_BTN_GREEN),
             (reload_label.into(), GuiAction::ReloadSchemas, true, COL_BTN),
             (lang_label.into(), GuiAction::ToggleLanguage, true, COL_BTN),
+            (
+                format!(
+                    "{}: {}",
+                    pick(lang, "Wrong", "Ошибки"),
+                    on_off(lang, c.show_wrong_blocks)
+                ),
+                GuiAction::ToggleWrongBlocks,
+                true,
+                if c.show_wrong_blocks { COL_BTN_ON } else { COL_BTN },
+            ),
         ],
     );
 }
@@ -1870,6 +1882,11 @@ pub fn tooltip_text(lang: Lang, action: &GuiAction) -> String {
             lang,
             "Show or hide a thin outline around the faces of unplaced (missing) schematic blocks.",
             "Показать или скрыть тонкую окантовку граней неустановленных (отсутствующих) блоков схемы.",
+        ).into(),
+        GuiAction::ToggleWrongBlocks => pick(
+            lang,
+            "Show wrong blocks or wrong states highlighted red, or hide them so temporary blocks and chests are not confused with placement mistakes.",
+            "Показывать неверные блоки и состояния красной подсветкой или скрыть их, чтобы временные блоки и сундуки не путались с ошибками размещения.",
         ).into(),
         GuiAction::ToggleOrigin => pick(
             lang,
@@ -2764,6 +2781,7 @@ mod tests {
             GuiAction::ThrottleUp,
             GuiAction::ToggleOutline,
             GuiAction::ToggleBlockOutline,
+            GuiAction::ToggleWrongBlocks,
             GuiAction::ToggleOrigin,
             GuiAction::ToggleEasyPlace,
             GuiAction::ToggleMoveMode,

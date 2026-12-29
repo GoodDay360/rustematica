@@ -437,6 +437,8 @@ pub struct SceneSource<'a> {
     pub faces: bool,
     /// Emit block outline strips around exposed faces (Block outline toggle).
     pub outline: bool,
+    /// Draw wrong blocks/states highlighted red (display toggle).
+    pub show_wrong: bool,
 }
 
 fn bilinear(corners: &[[f32; 3]; 4], u: f32, v: f32) -> [f32; 3] {
@@ -617,6 +619,14 @@ pub fn build_scene(host: &dyn ClientHost, sources: &[SceneSource<'_>]) -> Sectio
                 let status = status_at(scanned, wx, wy, wz);
                 // Correctly placed blocks are hidden; the real block shows.
                 if status == Some(CellStatus::Match) {
+                    continue;
+                }
+                if !source.show_wrong
+                    && matches!(
+                        status,
+                        Some(CellStatus::WrongBlock) | Some(CellStatus::WrongState)
+                    )
+                {
                     continue;
                 }
                 if compare_on {

@@ -1736,6 +1736,18 @@ fn apply_gui_action_inner(
                 format!("Задержка Easy Place: {} тиков", value),
             ));
         }
+        GuiAction::ToggleWrongBlocks => {
+            let mut cfg = state.config.get();
+            cfg.show_wrong_blocks = !cfg.show_wrong_blocks;
+            let value = cfg.show_wrong_blocks;
+            state.config.set(cfg);
+            let _ = state.save_persistent_state();
+            state.status_message = Some(either(
+                lang,
+                format!("Wrong blocks: {}", if value { "shown red" } else { "hidden" }),
+                format!("Неверные блоки: {}", if value { "красные" } else { "скрыты" }),
+            ));
+        }
         GuiAction::ToggleOutline => {
             let mut cfg = state.config.get();
             cfg.show_region_outline = !cfg.show_region_outline;
@@ -2340,6 +2352,7 @@ fn section_scene_key(
     let show_outline = cfg.show_block_outline;
     mix_hash(&mut hash, u64::from(enabled));
     mix_hash(&mut hash, u64::from(show_outline));
+    mix_hash(&mut hash, u64::from(cfg.show_wrong_blocks));
     for byte in state.dimension.as_bytes() {
         mix_hash(&mut hash, u64::from(*byte));
     }
@@ -2505,6 +2518,7 @@ fn sync_section_geometry(
                 player_world_y: player_y,
                 faces,
                 outline,
+                show_wrong: cfg.show_wrong_blocks,
             })
         })
         .collect();
@@ -3067,6 +3081,7 @@ impl Hooks for SchematicHooks {
                         GHOST_VIEW_DISTANCE,
                         player_y,
                         limit,
+                        cfg.show_wrong_blocks,
                     ));
                     if blocks.len() > start {
                         block_sources += 1;
