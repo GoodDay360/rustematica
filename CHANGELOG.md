@@ -2,6 +2,15 @@
 
 All notable changes to Rustematica are documented here.
 
+## [1.4.8] - 2026-12-31
+
+### Fixed
+- **Correct blocks no longer flagged red on rotated or mirrored placements**: the expected block-state handle cache was keyed by the address of a temporary transformed palette entry, so every block after the first compared against the first block's state. It is now keyed by the canonical state string.
+- **Lag when placing/breaking blocks inside a schematic**: incremental comparison updates no longer change the whole-scene key (which previously forced a full scene rebuild, cleared all section layouts, and remeshed all loaded terrain). Per-section layout cache rebuilds are limited to placements overlapping the changed section.
+
+### Tests
+- 165 unit tests passing (2 ignored); added a regression test for rotated expected-state caching.
+
 ## [1.4.7] - 2026-12-30
 
 ### Changed

@@ -39,6 +39,9 @@ pub struct ComparisonCache {
     pub dimension: String,
     /// Fingerprint of cell statuses; stable across identical rescans.
     pub fingerprint: u64,
+    /// Номер полного сканирования. Меняется только при создании/замене кэша,
+    /// а не при инкрементальном обновлении одной клетки.
+    pub revision: u64,
 }
 
 /// Презентация материала в GUI: локализованное имя, иконка предмета и цвет-заглушка.
@@ -182,6 +185,8 @@ pub struct ModState {
     pub editor_history: History,
     /// Кэш сравнения по ID размещения.
     pub comparisons: HashMap<Uuid, ComparisonCache>,
+    /// Следующий номер ревизии для нового полного кэша сравнения.
+    pub next_comparison_revision: u64,
     /// Состояние Easy Place.
     pub easy_place: EasyPlaceState,
     /// Последнее обновление Easy Place (миллисекунды клиента).
@@ -356,6 +361,7 @@ impl ModState {
             background_progress: None,
             editor_history: History::new(64),
             comparisons: HashMap::new(),
+            next_comparison_revision: 0,
             easy_place: EasyPlaceState::default(),
             last_easy_place_ms: 0,
             easy_place_counter: 0,
@@ -800,6 +806,12 @@ impl ModState {
         self.auto_verify_queue.clear();
         self.current_placement = None;
         self.state_dirty = true;
+    }
+
+    /// Следующая ревизия для только что построенного кэша сравнения.
+    pub fn alloc_comparison_revision(&mut self) -> u64 {
+        self.next_comparison_revision = self.next_comparison_revision.wrapping_add(1);
+        self.next_comparison_revision
     }
 
     /// Сбросить кэш сравнения размещения и отменить его авто-проверку.

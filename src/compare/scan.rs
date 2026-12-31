@@ -100,6 +100,21 @@ pub trait WorldDataProvider {
     }
 }
 
+fn cached_by_state<V: Copy>(
+    cache: &RefCell<HashMap<String, V>>,
+    expected: &PaletteEntry,
+    resolve: impl FnOnce(&str) -> V,
+) -> V {
+    let key = expected.state_string();
+    let mut cache = cache.borrow_mut();
+    if let Some(&cached) = cache.get(&key) {
+        return cached;
+    }
+    let resolved = resolve(&key);
+    cache.insert(key, resolved);
+    resolved
+}
+
 /// Провайдер мира через `ClientHost` (клиентский уровень).
 pub struct HostWorldProvider<'a> {
     host: &'a dyn ClientHost,
@@ -107,8 +122,8 @@ pub struct HostWorldProvider<'a> {
     dimension: String,
     min_y: i32,
     height: i32,
-    /// Резолвнутые handle ожидаемых состояний (ключ — адрес записи палитры).
-    expected_states: RefCell<HashMap<usize, Option<BlockState>>>,
+    /// Резолвнутые handle ожидаемых состояний (ключ — строка состояния, а не адрес записи палитры: для повёрнутых размещений `transform_entry` создаёт временную копию на каждом блоке).
+    expected_states: RefCell<HashMap<String, Option<BlockState>>>,
     /// Handle'ы воздушных состояний (air / cave_air / void_air).
     air_states: Vec<BlockState>,
     /// Кэш загруженности чанков (host-вызов на чанк, а не на блок).
@@ -182,18 +197,9 @@ impl WorldDataProvider for HostWorldProvider<'_> {
         if self.air_states.iter().any(|&state| state == real) {
             return CellStatus::Missing;
         }
-        let key = expected as *const PaletteEntry as usize;
-        let expected_state = {
-            let mut cache = self.expected_states.borrow_mut();
-            if let Some(&cached) = cache.get(&key) {
-                cached
-            } else {
-                let text = expected.state_string();
-                let resolved = self.host.block_state_id(&text);
-                cache.insert(key, resolved);
-                resolved
-            }
-        };
+        let expected_state = cached_by_state(&self.expected_states, expected, |text| {
+            self.host.block_state_id(text)
+        });
         match expected_state {
             Some(expected_state) if expected_state == real => CellStatus::Match,
             Some(expected_state) if expected_state.block() == real.block() => {
@@ -753,6 +759,27 @@ mod tests {
         .unwrap();
         let schematic = Arc::new(Schematic::from_regions("Test", vec![region]));
         Placement::new(schematic, LocalBlockPos::new(0, 64, 0))
+    }
+
+    #[test]
+    fn rotated_expected_states_are_cached_by_state_not_by_temporary_pointer() {
+        let cache: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
+        let first = PaletteEntry::parse_state_string(
+            "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+        )
+        .unwrap();
+        let second = PaletteEntry::parse_state_string("minecraft:cherry_planks").unwrap();
+        // `transform_entry` hands out a fresh owned entry for every block of a
+        // rotated placement; two such temporaries can live at the same stack
+        // address, so the cache key must come from the state itself.
+        let first_value = cached_by_state(&cache, &first, |s| {
+            if s.starts_with("minecraft:oak_stairs") { 1 } else { 0 }
+        });
+        let second_value = cached_by_state(&cache, &second, |s| {
+            if s.starts_with("minecraft:cherry_planks") { 2 } else { 0 }
+        });
+        assert_eq!((first_value, second_value), (1, 2));
+        assert_eq!(cache.borrow().len(), 2);
     }
 
     #[test]

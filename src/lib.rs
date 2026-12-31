@@ -549,6 +549,7 @@ fn verify_placement(host: &dyn mod_api::ClientHost, state: &mut ModState, id: Uu
     let (chunks, cells) = scan_placement_detailed(&pl, &provider, py);
     let report = ComparisonReport::from_chunk_results(chunks);
     let fingerprint = crate::compare::scan::cells_fingerprint(&cells);
+    let revision = state.alloc_comparison_revision();
     state.comparisons.insert(
         id,
         ComparisonCache {
@@ -556,6 +557,7 @@ fn verify_placement(host: &dyn mod_api::ClientHost, state: &mut ModState, id: Uu
             cells,
             dimension: dim,
             fingerprint,
+            revision,
         },
     );
     true
@@ -608,6 +610,7 @@ fn advance_auto_verify_tick(host: &dyn mod_api::ClientHost, state: &mut ModState
         let (chunks, cells) = progress.into_result();
         let report = ComparisonReport::from_chunk_results(chunks);
         let fingerprint = crate::compare::scan::cells_fingerprint(&cells);
+        let revision = state.alloc_comparison_revision();
         state.comparisons.insert(
             id,
             ComparisonCache {
@@ -615,6 +618,7 @@ fn advance_auto_verify_tick(host: &dyn mod_api::ClientHost, state: &mut ModState
                 cells,
                 dimension: dim,
                 fingerprint,
+                revision,
             },
         );
     } else {
@@ -738,17 +742,22 @@ fn update_comparisons_for_block_change(
             (Ok(i), Some(status)) => {
                 let old = cache.cells[i].status;
                 if old != status {
+                    let old_fp = crate::compare::scan::cell_fingerprint(&cache.cells[i]);
                     cache.cells[i].status = status;
+                    let new_fp = crate::compare::scan::cell_fingerprint(&cache.cells[i]);
+                    cache.fingerprint ^= old_fp ^ new_fp;
                     cache.report.adjust_cell(Some(old), Some(status));
                     changed = true;
                 }
             }
             (Err(_), Some(status)) => {
-                cache.cells.push(crate::compare::scan::ScannedCell {
+                let cell = crate::compare::scan::ScannedCell {
                     world,
                     schematic: LocalBlockPos::new(sx, sy, sz),
                     status,
-                });
+                };
+                cache.fingerprint ^= crate::compare::scan::cell_fingerprint(&cell);
+                cache.cells.push(cell);
                 cache
                     .cells
                     .sort_unstable_by_key(|c| (c.world.x, c.world.y, c.world.z));
@@ -758,6 +767,7 @@ fn update_comparisons_for_block_change(
             (Ok(i), None) => {
                 let old = cache.cells[i].status;
                 if matches!(old, CellStatus::Extra | CellStatus::Unknown) {
+                    cache.fingerprint ^= crate::compare::scan::cell_fingerprint(&cache.cells[i]);
                     cache.cells.remove(i);
                     cache.report.adjust_cell(Some(old), None);
                     changed = true;
@@ -2455,8 +2465,10 @@ fn section_scene_key(
         match state.comparisons.get(&pl.id) {
             Some(cache) if cache.dimension == pl.dimension => {
                 mix_hash(&mut hash, 1);
-                mix_hash(&mut hash, cache.cells.len() as u64);
-                mix_hash(&mut hash, cache.fingerprint);
+                // Full-scan revision only: incremental block updates patch their
+                // own section via `rebuild_section_at` and must not trigger a
+                // whole-scene rebuild plus terrain remesh on every block.
+                mix_hash(&mut hash, cache.revision);
             }
             _ => mix_hash(&mut hash, 0),
         }

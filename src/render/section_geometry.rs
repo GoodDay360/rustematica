@@ -1076,6 +1076,17 @@ fn build_layout(host: &dyn ClientHost, sources: &[SceneSource<'_>], origin: [i32
     let mut local = Box::new([0u16; 4096]);
     for (source_index, source) in sources.iter().enumerate() {
         let placement = source.placement;
+        if let Some((min_x, min_y, min_z, max_x, max_y, max_z)) = placement.world_bounds() {
+            if origin[0] + 15 < min_x
+                || origin[0] > max_x
+                || origin[1] + 15 < min_y
+                || origin[1] > max_y
+                || origin[2] + 15 < min_z
+                || origin[2] > max_z
+            {
+                continue;
+            }
+        }
         for wy in origin[1]..origin[1] + 16 {
             for wz in origin[2]..origin[2] + 16 {
                 for wx in origin[0]..origin[0] + 16 {
